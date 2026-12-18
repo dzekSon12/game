@@ -1,0 +1,541 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Подземелье</title>
+<meta name="claude:search" content="Мобильная игра-рогалик для Telegram Mini App. Игрок одевает героя в снаряжение, выбирает класс, прокачивается и спускается по этажам подземелья, сражаясь с монстрами и боссами. Тёмно-коричневый мультяшный стиль с нижним меню, лавкой и заданиями.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Rubik:wght@500;700;800&display=swap" rel="stylesheet">
+<style>
+:root{
+  --bg:#1a120e; --card:#2a1d17; --card2:#33241c; --line:#46322a; --text:#f6ead8; --muted:#b79f88;
+  --gold:#ffb02e; --gold2:#ff8a1f; --red:#ff4d5e; --green:#4cd97b; --blue:#4da3ff; --purple:#b26bff;
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent;user-select:none}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--text);font-family:Rubik,system-ui,sans-serif;font-weight:500}
+body{
+  background-color:var(--bg);
+  background-image:
+    radial-gradient(circle at 20px 20px, rgba(255,176,46,.06) 6px, transparent 7px),
+    radial-gradient(circle at 60px 60px, rgba(255,176,46,.04) 10px, transparent 11px);
+  background-size:80px 80px;
+}
+#app{max-width:480px;margin:0 auto;min-height:100%;padding:12px 12px 96px;position:relative}
+button{font-family:inherit;border:none;cursor:pointer;color:inherit}
+.b{font-weight:800}
+.muted{color:var(--muted);font-size:13px}
+
+/* top bar */
+.top{display:flex;align-items:center;gap:10px;margin-bottom:12px}
+.ava{width:48px;height:48px;border-radius:14px;background:linear-gradient(#ffcf6b,#ff9b2e);border:3px solid #1a120e;box-shadow:0 0 0 2px var(--gold);display:grid;place-items:center;font-size:24px;overflow:hidden}
+.ava svg{width:100%;height:100%}
+.who{flex:1;min-width:0}
+.who .name{font-weight:800;font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.lvlrow{display:flex;align-items:center;gap:6px;margin-top:4px}
+.lvl{background:var(--gold);color:#3a2205;font-weight:800;font-size:12px;border-radius:7px;padding:1px 7px}
+.xpbar{flex:1;height:6px;background:#0e0907;border-radius:6px;overflow:hidden}
+.xpbar i{display:block;height:100%;background:linear-gradient(90deg,var(--gold2),var(--gold))}
+.cur{display:flex;gap:6px}
+.pill{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:6px 9px;font-weight:800;font-size:13px;white-space:nowrap}
+
+/* tabs */
+.tabs{display:flex;background:var(--card);border:1px solid var(--line);border-radius:16px;padding:4px;gap:4px;margin-bottom:12px}
+.tab{flex:1;padding:9px 4px;border-radius:12px;background:transparent;font-weight:700;font-size:13px;color:var(--muted)}
+.tab.on{background:linear-gradient(#ffc45a,#ff9b2e);color:#3a2205;box-shadow:0 3px 0 #b8621a}
+
+.card{background:var(--card);border:1px solid var(--line);border-radius:20px;padding:12px}
+.stage{position:relative;height:330px;border-radius:20px;overflow:hidden;
+  background:radial-gradient(ellipse at 50% 70%, #6b4320 0%, #3a2516 45%, #241812 80%);border:1px solid var(--line)}
+.stage .floorline{position:absolute;left:0;right:0;bottom:0;height:90px;background:linear-gradient(transparent,rgba(0,0,0,.35))}
+.badge{position:absolute;left:50%;top:12px;transform:translateX(-50%);background:var(--gold);color:#3a2205;font-weight:800;font-size:12px;padding:4px 12px;border-radius:10px;letter-spacing:.06em;text-transform:uppercase;box-shadow:0 3px 0 #b8621a}
+.herobox{position:absolute;left:50%;top:48px;transform:translateX(-50%);width:200px;height:260px}
+.herobox svg{width:100%;height:100%}
+.bob{animation:bob 2.4s ease-in-out infinite;transform-origin:100px 200px}
+@keyframes bob{50%{transform:translateY(-4px)}}
+.slots{position:absolute;top:56px;display:flex;flex-direction:column;gap:12px}
+.slots.l{left:12px}.slots.r{right:12px}
+.slot{width:62px;text-align:center}
+.slot .box{width:58px;height:58px;margin:0 auto;border-radius:16px;background:#1d140f;border:3px solid #3d2b22;display:grid;place-items:center;font-size:26px;position:relative}
+.slot .box.empty .ico{opacity:.5;filter:grayscale(1)}
+.slot .lab{font-size:10px;font-weight:800;margin-top:3px;letter-spacing:.04em;text-transform:uppercase;color:var(--muted)}
+.plus{position:absolute;top:-8px;right:-8px;background:var(--green);color:#06210f;font-size:11px;font-weight:800;border-radius:8px;padding:1px 5px;border:2px solid var(--bg)}
+
+.stats{display:flex;justify-content:space-around;margin-top:12px;padding:10px}
+.stats div{font-weight:800;font-size:15px}
+.menu{margin-top:12px;padding:0;overflow:hidden}
+.mi{display:flex;align-items:center;gap:12px;padding:12px 14px;border-bottom:1px solid var(--line);width:100%;background:transparent;text-align:left}
+.mi:last-child{border-bottom:none}
+.mi .ic{width:42px;height:42px;border-radius:12px;background:#1d140f;display:grid;place-items:center;font-size:22px;flex:none}
+.mi .t{flex:1}
+.mi .t b{display:block;font-size:15px}
+.mi .arr{color:var(--muted);font-size:20px}
+
+/* bottom nav */
+.nav{position:fixed;left:50%;transform:translateX(-50%);bottom:10px;width:calc(100% - 24px);max-width:456px;background:var(--card);border:1px solid var(--line);border-radius:22px;display:flex;align-items:flex-end;padding:6px;z-index:5;box-shadow:0 8px 24px rgba(0,0,0,.5)}
+.nb{flex:1;background:transparent;padding:6px 0 4px;border-radius:16px;font-size:11px;font-weight:700;color:var(--muted);display:flex;flex-direction:column;align-items:center;gap:2px}
+.nb .e{font-size:21px}
+.nb.on{background:linear-gradient(#ffc45a,#ff9b2e);color:#3a2205}
+.nb.play{position:relative;color:var(--text)}
+.nb.play .e{width:62px;height:62px;margin-top:-34px;border-radius:50%;background:radial-gradient(circle at 40% 35%,#ff7b88,#e0283a);border:4px solid var(--bg);box-shadow:0 0 0 2px var(--red),0 6px 14px rgba(224,40,58,.5);display:grid;place-items:center;font-size:28px}
+
+/* lists */
+h2{font-size:18px;margin:4px 4px 10px}
+.grid{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+.item{aspect-ratio:1;border-radius:14px;background:#1d140f;border:3px solid;display:grid;place-items:center;font-size:28px;position:relative}
+.item .il{position:absolute;bottom:2px;right:5px;font-size:10px;font-weight:800;color:var(--muted)}
+.row{display:flex;align-items:center;gap:10px;padding:12px;background:var(--card);border:1px solid var(--line);border-radius:16px;margin-bottom:8px}
+.row .grow{flex:1}
+.btn{background:linear-gradient(#ffc45a,#ff9b2e);color:#3a2205;font-weight:800;padding:10px 14px;border-radius:12px;box-shadow:0 3px 0 #b8621a;font-size:14px}
+.btn:active{transform:translateY(2px);box-shadow:0 1px 0 #b8621a}
+.btn.gray{background:#4a372c;color:var(--text);box-shadow:0 3px 0 #2a1d17}
+.btn.red{background:linear-gradient(#ff7b88,#e0283a);color:#fff;box-shadow:0 3px 0 #8f1622}
+.btn.green{background:linear-gradient(#7df0a3,#2fbf62);color:#06210f;box-shadow:0 3px 0 #1a7a3c}
+.btn[disabled]{opacity:.45;pointer-events:none}
+.prog{height:8px;background:#0e0907;border-radius:8px;overflow:hidden;margin-top:6px}
+.prog i{display:block;height:100%;background:linear-gradient(90deg,var(--gold2),var(--gold))}
+
+/* class cards */
+.cls{display:flex;gap:12px;align-items:center;padding:10px;border-radius:16px;background:var(--card);border:2px solid var(--line);margin-bottom:8px;width:100%;text-align:left}
+.cls.on{border-color:var(--gold);background:#3a2819}
+.cls .pic{width:70px;height:80px;flex:none}
+.cls .pic svg{width:100%;height:100%}
+
+/* modal */
+.modal{position:fixed;inset:0;background:rgba(0,0,0,.6);display:flex;align-items:flex-end;justify-content:center;z-index:20;animation:fade .15s}
+.sheet{background:var(--card);border:1px solid var(--line);border-radius:24px 24px 0 0;width:100%;max-width:480px;padding:18px 16px 28px;animation:up .2s}
+@keyframes fade{from{opacity:0}}
+@keyframes up{from{transform:translateY(40px)}}
+.cmp{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}
+.cmp span{background:#1d140f;border-radius:10px;padding:5px 9px;font-weight:700;font-size:13px}
+.up{color:var(--green)}.down{color:var(--red)}
+
+/* fight */
+.fhead{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px}
+.foes{padding:10px;border-radius:20px;border:1px solid var(--line);background:radial-gradient(ellipse at 50% 80%,#4a2f1a,#241812 75%);display:grid;grid-template-columns:repeat(3,1fr);gap:8px;min-height:150px;align-content:start}
+.foe{background:var(--card);border:3px solid var(--line);border-radius:16px;padding:8px 6px;text-align:center;position:relative;transition:transform .1s}
+.foe.sel{border-color:var(--gold);box-shadow:0 0 0 2px rgba(255,176,46,.3)}
+.foe.dead{opacity:.25;filter:grayscale(1);pointer-events:none}
+.foe .em{font-size:40px;line-height:1.1}
+.foe.boss{grid-column:1/-1;padding:14px}
+.foe.boss .em{font-size:80px}
+.foe .nm{font-size:12px;font-weight:700;margin:2px 0 4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.hp{height:8px;background:#0e0907;border-radius:6px;overflow:hidden}
+.hp i{display:block;height:100%;background:linear-gradient(90deg,#e0283a,#ff6b5e);transition:width .3s}
+.hp.me i{background:linear-gradient(90deg,#2fbf62,#7df0a3)}
+.hpt{font-size:11px;color:var(--muted);margin-top:2px}
+.shake{animation:shake .3s}
+@keyframes shake{25%{transform:translateX(-5px)}75%{transform:translateX(5px)}}
+.dmg{position:absolute;left:50%;top:20%;transform:translateX(-50%);font-weight:800;font-size:22px;color:#fff;text-shadow:0 2px 0 #000,0 0 6px #000;animation:float .9s forwards;pointer-events:none;z-index:3}
+.dmg.crit{color:var(--gold);font-size:28px}
+.dmg.heal{color:var(--green)}
+@keyframes float{to{transform:translate(-50%,-40px);opacity:0}}
+.me{display:flex;gap:12px;align-items:center;margin-top:12px;position:relative}
+.me .pic{width:80px;height:96px;flex:none}
+.me .pic svg{width:100%;height:100%}
+.log{margin-top:10px;font-size:13px;color:var(--muted);min-height:72px;line-height:1.45}
+.acts{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-top:10px}
+.acts .btn{padding:14px 6px}
+.up3{display:flex;flex-direction:column;gap:8px;margin-top:10px}
+.up3 .btn{text-align:left;padding:14px}
+.toast{position:fixed;left:50%;top:16px;transform:translateX(-50%);background:#000c;border:1px solid var(--line);padding:10px 16px;border-radius:14px;font-weight:700;z-index:30;animation:fade .2s;max-width:90%;text-align:center}
+.center{text-align:center}
+</style>
+</head>
+<body>
+<div id="app"></div>
+<div id="layer"></div>
+
+<script>
+// ================== Данные ==================
+const CLASSES = {
+  warrior:{name:'Воин',icon:'⚔️',hp:45,atk:6,df:3,color:'#c0392b',weapon:'sword',skill:'Мощный удар',desc:'Двойной урон по цели'},
+  mage:   {name:'Маг',icon:'🔮',hp:28,atk:5,df:1,color:'#6c3fc7',weapon:'staff',skill:'Огненный шар',desc:'Урон всем врагам, игнорирует защиту'},
+  rogue:  {name:'Разбойник',icon:'🗡️',hp:32,atk:6,df:2,color:'#2e7d4f',weapon:'dagger',skill:'Удар в спину',desc:'50% шанс тройного урона'},
+  cleric: {name:'Жрец',icon:'✨',hp:36,atk:4,df:2,color:'#d8c9a0',weapon:'mace',skill:'Свет',desc:'Лечит себя и бьёт цель'},
+};
+const SKILL_CD = 3;
+const RAR = [
+  {n:'Обычный',c:'#a7b0ba',m:1,  suf:['новичка','бродяги','стража']},
+  {n:'Редкий',c:'#4da3ff',m:1.5, suf:['ветра','охотника','стали']},
+  {n:'Эпический',c:'#b26bff',m:2.2,suf:['бури','теней','пламени']},
+  {n:'Легендарный',c:'#ffb02e',m:3.2,suf:['дракона','вечности','звёзд']},
+];
+const SLOTS = {
+  helmet:  {n:'Шлем',icon:'⛑️',base:['Шлем','Капюшон','Венец'],st:{hp:4,df:1}},
+  armor:   {n:'Броня',icon:'🥋',base:['Куртка','Кольчуга','Кираса','Мантия'],st:{hp:8,df:1}},
+  boots:   {n:'Ботинки',icon:'👢',base:['Сапоги','Ботинки','Поножи'],st:{hp:3,crit:.01}},
+  weapon:  {n:'Оружие',icon:'🗡️',base:['Клинок','Посох','Кинжал','Булава','Топор'],st:{atk:2}},
+  shield:  {n:'Щит',icon:'🛡️',base:['Баклер','Щит','Эгида'],st:{df:1,hp:3}},
+  artifact:{n:'Артефакт',icon:'💍',base:['Амулет','Кольцо','Талисман','Сфера'],st:{atk:1,crit:.02}},
+};
+const MONSTERS = [ // имя, эмодзи, hp, atk, df, с какого этажа
+  ['Крыса','🐀',8,3,0,1],['Летучая мышь','🦇',6,4,0,1],['Гоблин','👺',12,4,1,1],['Скелет','💀',16,5,2,2],
+  ['Паук','🕷️',14,6,1,3],['Зомби','🧟',24,5,2,4],['Орк','👹',26,7,3,5],['Вампир','🧛',30,8,3,7],['Призрак','👻',22,9,1,9],
+];
+const BOSSES = [['Молодой дракон','🐲',60,8,2],['Король-лич','☠️',120,11,4],['Демон бездны','😈',170,14,5],['Древний голем','🗿',230,16,7]];
+const UPGRADES = {
+  hp:  ['❤️','+8 к макс. здоровью', r=>{r.max+=8;r.hp+=8}],
+  atk: ['🗡️','+2 к атаке', r=>{r.atk+=2}],
+  df:  ['🛡️','+1 к защите', r=>{r.df+=1}],
+  heal:['🧪','Полностью восстановить здоровье', r=>{r.hp=r.max}],
+  crit:['🎯','+10% шанс крита', r=>{r.crit+=.10}],
+  cd:  ['⏳','Умение готово сразу', r=>{r.cd=0}],
+};
+const TRAIN = {atk:['🗡️','Атака','+1 атака'],df:['🛡️','Защита','+1 защита'],hp:['❤️','Здоровье','+5 здоровья'],crit:['🎯','Крит','+1% крита']};
+const QUESTS = {
+  kills:['⚔️','Победи монстров',10],floors:['🏰','Пройди этажи',5],bosses:['🐲','Победи боссов',1],runs:['🚪','Соверши забеги',3],
+};
+
+// ================== Telegram ==================
+let tg = null;
+window.tgInit = () => {
+  tg = window.Telegram && Telegram.WebApp;
+  if (!tg) return;
+  tg.ready(); tg.expand();
+  try { tg.setHeaderColor('#1a120e'); tg.setBackgroundColor('#1a120e'); } catch(e){}
+  const u = tg.initDataUnsafe && tg.initDataUnsafe.user;
+  if (u && u.first_name && P.name === 'Герой') { P.name = u.first_name; save(); render(); }
+};
+const haptic = (t='light') => { try { tg && tg.HapticFeedback.impactOccurred(t); } catch(e){} };
+
+// ================== Сохранение ==================
+const KEY = 'dungeon_save_v1';
+function newPlayer(){
+  return {name:'Герой',cls:'warrior',xp:0,gold:60,gems:0,train:{atk:0,df:0,hp:0,crit:0},
+    eq:{helmet:null,armor:null,boots:null,weapon:null,shield:null,artifact:null},bag:[],best:0,
+    stats:{kills:0,floors:0,bosses:0,runs:0},qt:{kills:0,floors:0,bosses:0,runs:0},uid:1};
+}
+let P;
+try { P = Object.assign(newPlayer(), JSON.parse(localStorage.getItem(KEY)) || {}); } catch(e){ P = newPlayer(); }
+function save(){ try { localStorage.setItem(KEY, JSON.stringify(P)); } catch(e){} }
+
+// ================== Формулы ==================
+const rnd = (a,b) => a + Math.floor(Math.random()*(b-a+1));
+const pick = a => a[Math.floor(Math.random()*a.length)];
+function levelInfo(xp){ let l=1,need=50; while(xp>=need){xp-=need;l++;need=Math.floor(need*1.4);} return {level:l,cur:xp,need}; }
+const pLevel = () => levelInfo(P.xp).level;
+function stats(){
+  const c=CLASSES[P.cls], L=pLevel()-1, t=P.train;
+  const s={hp:c.hp+L*3+t.hp*5, atk:c.atk+Math.floor(L/2)+t.atk, df:c.df+Math.floor(L/4)+t.df, crit:.05+t.crit*.01};
+  for (const k in P.eq){ const it=P.eq[k]; if(!it) continue; for(const st in it.s) s[st]+=it.s[st]; }
+  s.crit=Math.min(s.crit,.6);
+  return s;
+}
+const power = s => Math.round(s.atk*4 + s.df*5 + s.hp/2 + s.crit*100);
+function makeItem(lvl, minR=0, slot){
+  slot = slot || pick(Object.keys(SLOTS));
+  let r; const x=Math.random(), f=lvl*.003;
+  r = x < .03+f ? 3 : x < .15+f ? 2 : x < .45 ? 1 : 0;
+  r = Math.max(r,minR);
+  const S=SLOTS[slot], R=RAR[r], s={};
+  for (const k in S.st){
+    s[k] = k==='crit' ? Math.round(S.st[k]*R.m*(1+lvl*.05)*100)/100 : Math.max(1,Math.round(S.st[k]*R.m*(1+lvl*.25)));
+  }
+  return {id:P.uid++, slot, r, lvl, name:pick(S.base)+' '+pick(R.suf), s};
+}
+const itemPrice = it => 5*(it.lvl+1)*(it.r+1);
+const trainCost = k => Math.round(30*Math.pow(1.35,P.train[k]));
+const fmtStat = (k,v) => k==='crit' ? `🎯 ${Math.round(v*100)}%` : k==='atk' ? `🗡️ ${v}` : k==='df' ? `🛡️ ${v}` : `❤️ ${v}`;
+const questTarget = k => QUESTS[k][2]*(P.qt[k]+1)*(P.qt[k]+2)/2;
+const questReward = k => ({gold:40*(P.qt[k]+1), gems:(P.qt[k]%2===1)?1:0});
+
+// ================== Рисунок героя (SVG) ==================
+function heroSVG(cls, eq, opts={}){
+  const c=CLASSES[cls], col=s=>eq[s]?RAR[eq[s].r].c:null;
+  const body=col('armor')||c.color, boots=col('boots')||'#3a2a22', helm=col('helmet'), w=col('weapon')||'#c9d1d9', sh=col('shield');
+  const O='stroke="#1a120e" stroke-width="3" stroke-linejoin="round"';
+  let weapon='';
+  if (c.weapon==='sword') weapon=`<g transform="translate(150,146) rotate(18)"><rect x="-5" y="-78" width="10" height="66" rx="4" fill="${w}" ${O}/><rect x="-16" y="-14" width="32" height="8" rx="4" fill="#8a5a2b" ${O}/><rect x="-4" y="-6" width="8" height="16" rx="3" fill="#5a3a20" ${O}/></g>`;
+  if (c.weapon==='staff') weapon=`<g transform="translate(152,150) rotate(10)"><rect x="-4" y="-92" width="8" height="104" rx="4" fill="#8a5a2b" ${O}/><circle cx="0" cy="-98" r="14" fill="${w}" ${O}/><circle cx="-5" cy="-103" r="4" fill="#fff" opacity=".75"/></g>`;
+  if (c.weapon==='dagger') weapon=`<g transform="translate(150,146) rotate(28)"><path d="M0 -50 L7 -14 H-7 Z" fill="${w}" ${O}/><rect x="-12" y="-16" width="24" height="7" rx="3" fill="#8a5a2b" ${O}/><rect x="-4" y="-9" width="8" height="14" rx="3" fill="#5a3a20" ${O}/></g>`;
+  if (c.weapon==='mace') weapon=`<g transform="translate(150,148) rotate(15)"><rect x="-4" y="-60" width="8" height="70" rx="4" fill="#8a5a2b" ${O}/><circle cx="0" cy="-66" r="14" fill="${w}" ${O}/><path d="M0 -86 V-80 M0 -52 V-46 M-20 -66 H-14 M14 -66 H20" ${O}/></g>`;
+  let hat='';
+  if (helm) hat=`<path d="M56 90 A44 44 0 0 1 144 90 L144 96 L56 96 Z" fill="${helm}" ${O}/><rect x="94" y="46" width="12" height="40" rx="5" fill="#fff" opacity=".25"/>`;
+  else if (cls==='warrior') hat=`<path d="M58 84 Q60 44 100 42 Q140 44 142 84 L130 70 L122 82 L110 66 L100 80 L88 66 L78 82 L70 70 Z" fill="#6b3d1f" ${O}/>`;
+  else if (cls==='mage') hat=`<path d="M52 88 Q100 -20 152 88 Z" fill="${c.color}" ${O}/><path d="M54 84 Q100 70 146 84 L148 94 Q100 80 52 94 Z" fill="#ffcf4a" ${O}/><circle cx="100" cy="40" r="5" fill="#ffcf4a"/>`;
+  else if (cls==='rogue') hat=`<path d="M52 112 Q46 34 100 34 Q154 34 148 112 Q140 70 100 66 Q60 70 52 112 Z" fill="#245c3b" ${O}/><rect x="62" y="96" width="76" height="12" rx="6" fill="#1b3b28" ${O}/>`;
+  else hat=`<ellipse cx="100" cy="30" rx="30" ry="8" fill="none" stroke="#ffd84a" stroke-width="5"/><path d="M54 110 Q48 38 100 38 Q152 38 146 110 Q138 72 100 70 Q62 72 54 110 Z" fill="#f2ead6" ${O}/>`;
+  const shield = sh ? `<g transform="translate(56,158)"><path d="M-24 -28 H24 V0 Q24 24 0 34 Q-24 24 -24 0 Z" fill="${sh}" ${O}/><path d="M0 -14 L5 -3 L16 -3 L7 4 L11 16 L0 9 L-11 16 L-7 4 L-16 -3 L-5 -3 Z" fill="#fff" opacity=".85"/></g>` : `<circle cx="58" cy="152" r="9" fill="#f5c9a0" ${O}/>`;
+  return `<svg viewBox="${opts.face?'48 30 104 104':'0 0 200 230'}" xmlns="http://www.w3.org/2000/svg"><g class="${opts.still?'':'bob'}">
+    <ellipse cx="100" cy="214" rx="56" ry="10" fill="#000" opacity=".3"/>
+    <rect x="78" y="172" width="18" height="30" rx="5" fill="#2b3a6b" ${O}/><rect x="104" y="172" width="18" height="30" rx="5" fill="#2b3a6b" ${O}/>
+    <rect x="72" y="196" width="28" height="14" rx="7" fill="${boots}" ${O}/><rect x="100" y="196" width="28" height="14" rx="7" fill="${boots}" ${O}/>
+    <rect x="66" y="118" width="68" height="62" rx="20" fill="${body}" ${O}/>
+    <path d="M80 130 h40 M80 146 h40 M80 162 h40" stroke="#000" stroke-opacity=".15" stroke-width="3"/>
+    <circle cx="100" cy="92" r="42" fill="#f5c9a0" ${O}/>
+    ${hat}
+    <ellipse cx="86" cy="98" rx="5.5" ry="7" fill="#1a120e"/><ellipse cx="114" cy="98" rx="5.5" ry="7" fill="#1a120e"/>
+    <circle cx="88" cy="95" r="2" fill="#fff"/><circle cx="116" cy="95" r="2" fill="#fff"/>
+    <ellipse cx="74" cy="110" rx="7" ry="4" fill="#ff7b88" opacity=".5"/><ellipse cx="126" cy="110" rx="7" ry="4" fill="#ff7b88" opacity=".5"/>
+    <path d="M92 112 Q100 120 108 112" fill="none" stroke="#1a120e" stroke-width="3" stroke-linecap="round"/>
+    ${weapon}
+    <circle cx="146" cy="146" r="9" fill="#f5c9a0" ${O}/>
+    ${shield}
+  </g></svg>`;
+}
+
+// ================== Интерфейс ==================
+let ui = {screen:'hero', tab:'equip', bagFilter:null, sel:0};
+let R = null; // текущий забег
+let busy = false;
+const $app = document.getElementById('app'), $layer = document.getElementById('layer');
+
+function toast(t){ const d=document.createElement('div'); d.className='toast'; d.textContent=t; document.body.appendChild(d); setTimeout(()=>d.remove(),1800); }
+function esc(s){ return String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
+
+function topBar(){
+  const L=levelInfo(P.xp);
+  return `<div class="top">
+    <div class="ava">${heroSVG(P.cls,P.eq,{still:1,face:1})}</div>
+    <div class="who"><div class="name">${esc(P.name)}</div>
+      <div class="lvlrow"><span class="lvl">${L.level}</span><div class="xpbar"><i style="width:${L.cur/L.need*100}%"></i></div></div></div>
+    <div class="cur"><span class="pill">💎 ${P.gems}</span><span class="pill">🪙 ${P.gold}</span></div>
+  </div>`;
+}
+function navBar(){
+  const b=(id,e,t)=>`<button class="nb ${ui.screen===id?'on':''}" onclick="go('${id}')"><span class="e">${e}</span>${t}</button>`;
+  return `<div class="nav">${b('hero','🧙','Герой')}${b('bag','🎒','Сумка')}
+    <button class="nb play" onclick="startRun()"><span class="e">⚔️</span>Играть</button>
+    ${b('shop','🏪','Лавка')}${b('quests','⭐','Задания')}</div>`;
+}
+function go(s){ ui.screen=s; if(s!=='bag') ui.bagFilter=null; haptic(); render(); window.scrollTo(0,0); }
+
+function slotHTML(k){
+  const it=P.eq[k], S=SLOTS[k];
+  const better = P.bag.some(b=>b.slot===k && (!it || power0(b)>power0(it)));
+  return `<div class="slot" onclick="slotTap('${k}')"><div class="box ${it?'':'empty'}" style="border-color:${it?RAR[it.r].c:'#3d2b22'}"><span class="ico">${S.icon}</span>${better?'<span class="plus">+</span>':''}</div><div class="lab">${S.n}</div></div>`;
+}
+const power0 = it => (it.s.atk||0)*4+(it.s.df||0)*5+(it.s.hp||0)/2+(it.s.crit||0)*100;
+
+function heroScreen(){
+  const s=stats(), c=CLASSES[P.cls];
+  const t=(id,e,n)=>`<button class="tab ${ui.tab===id?'on':''}" onclick="ui.tab='${id}';render()">${e} ${n}</button>`;
+  let body='';
+  if (ui.tab==='equip'){
+    body=`<div class="stage"><div class="floorline"></div><div class="badge">${c.name}</div>
+      <div class="herobox">${heroSVG(P.cls,P.eq)}</div>
+      <div class="slots l">${slotHTML('helmet')}${slotHTML('armor')}${slotHTML('boots')}</div>
+      <div class="slots r">${slotHTML('weapon')}${slotHTML('shield')}${slotHTML('artifact')}</div></div>
+      <div class="card stats"><div style="color:#ff8a5e">🗡️ ${s.atk}</div><div style="color:var(--blue)">🛡️ ${s.df}</div><div style="color:var(--green)">❤️ ${s.hp}</div><div style="color:var(--gold)">🎯 ${Math.round(s.crit*100)}%</div></div>
+      <div class="card menu">
+        <button class="mi" onclick="go('bag')"><span class="ic">🎒</span><span class="t"><b>Сумка</b><span class="muted">вещей: ${P.bag.length}</span></span><span class="arr">›</span></button>
+        <button class="mi" onclick="ui.tab='train';render()"><span class="ic">💪</span><span class="t"><b>Тренировка</b><span class="muted">постоянные бонусы за золото</span></span><span class="arr">›</span></button>
+        <button class="mi"><span class="ic">🏆</span><span class="t"><b>Рекорд</b><span class="muted">лучший этаж: ${P.best} · сила: ${power(s)}</span></span></button>
+      </div>`;
+  } else if (ui.tab==='train'){
+    body=`<h2>Тренировка</h2><div class="muted" style="margin:0 4px 10px">Бонусы остаются навсегда и работают в каждом забеге.</div>`+
+      Object.keys(TRAIN).map(k=>{const [e,n,d]=TRAIN[k], cost=trainCost(k), max=k==='crit'&&P.train.crit>=25;
+        return `<div class="row"><span style="font-size:26px">${e}</span><div class="grow"><b>${n}</b> <span class="muted">ур. ${P.train[k]}</span><div class="muted">${d}</div></div>
+        <button class="btn" ${P.gold<cost||max?'disabled':''} onclick="train('${k}')">${max?'макс.':'🪙 '+cost}</button></div>`;}).join('');
+  } else {
+    body=`<h2>Выбор класса</h2>`+Object.keys(CLASSES).map(k=>{const c=CLASSES[k];
+      return `<button class="cls ${P.cls===k?'on':''}" onclick="setClass('${k}')"><div class="pic">${heroSVG(k,P.eq,{still:1})}</div>
+      <div><b>${c.icon} ${c.name}</b><div class="muted">❤️ ${c.hp} · 🗡️ ${c.atk} · 🛡️ ${c.df}</div><div style="font-size:13px;margin-top:4px">✨ ${c.skill}: ${c.desc}</div></div></button>`;}).join('');
+  }
+  return topBar()+`<div class="tabs">${t('equip','🛡️','Герой')}${t('train','📈','Прокачка')}${t('class','⚡','Класс')}</div>`+body;
+}
+function train(k){ const c=trainCost(k); if(P.gold<c) return; P.gold-=c; P.train[k]++; save(); haptic('medium'); render(); }
+function setClass(k){ P.cls=k; save(); haptic(); render(); }
+function slotTap(k){ if(P.eq[k]) itemModal(P.eq[k],true); else { ui.bagFilter=k; ui.screen='bag'; render(); } }
+
+function itemCell(it,fn){ return `<button class="item" style="border-color:${RAR[it.r].c}" onclick="${fn}">${SLOTS[it.slot].icon}<span class="il">${it.lvl}</span></button>`; }
+function bagScreen(){
+  const list=P.bag.filter(i=>!ui.bagFilter||i.slot===ui.bagFilter).sort((a,b)=>b.r-a.r||b.lvl-a.lvl);
+  return topBar()+`<h2>🎒 Сумка ${ui.bagFilter?'· '+SLOTS[ui.bagFilter].n:''}</h2>`+
+    (ui.bagFilter?`<button class="btn gray" style="margin-bottom:10px" onclick="ui.bagFilter=null;render()">Показать всё</button>`:'')+
+    (list.length?`<div class="grid">${list.map(i=>itemCell(i,`itemModal(P.bag.find(x=>x.id===${i.id}))`)).join('')}</div>`
+      :`<div class="card center muted" style="padding:30px">Пусто. Вещи выпадают в подземелье и продаются в лавке.</div>`)+
+    (P.bag.some(i=>i.r===0)?`<button class="btn gray" style="margin-top:12px;width:100%" onclick="sellCommon()">Продать все обычные</button>`:'');
+}
+function itemModal(it,equipped){
+  const cur=P.eq[it.slot];
+  const cmp=Object.keys(SLOTS[it.slot].st).map(k=>{
+    const v=it.s[k]||0, o=(!equipped&&cur)?(cur.s[k]||0):null;
+    const d=o===null?'':(v>o?` <span class="up">▲</span>`:v<o?` <span class="down">▼</span>`:'');
+    return `<span>${fmtStat(k,v)}${d}</span>`;}).join('');
+  $layer.innerHTML=`<div class="modal" onclick="if(event.target===this)closeModal()"><div class="sheet">
+    <div style="display:flex;gap:12px;align-items:center"><div class="item" style="width:64px;border-color:${RAR[it.r].c}">${SLOTS[it.slot].icon}</div>
+    <div><b style="font-size:17px">${it.name}</b><div style="color:${RAR[it.r].c};font-weight:700;font-size:13px">${RAR[it.r].n} · ${SLOTS[it.slot].n} · ур. ${it.lvl}</div></div></div>
+    <div class="cmp">${cmp}</div>
+    ${(!equipped&&cur)?`<div class="muted" style="margin-bottom:10px">Сейчас надето: ${cur.name} (${Object.keys(cur.s).map(k=>fmtStat(k,cur.s[k])).join(', ')})</div>`:''}
+    <div style="display:flex;gap:8px">
+      ${equipped?`<button class="btn gray" style="flex:1" onclick="unequip('${it.slot}')">Снять</button>`
+        :`<button class="btn green" style="flex:1" onclick="equip(${it.id})">Надеть</button><button class="btn gray" onclick="sell(${it.id})">Продать 🪙${itemPrice(it)}</button>`}
+    </div></div></div>`;
+}
+function closeModal(){ $layer.innerHTML=''; }
+function equip(id){ const i=P.bag.findIndex(x=>x.id===id); const it=P.bag[i]; P.bag.splice(i,1); if(P.eq[it.slot]) P.bag.push(P.eq[it.slot]); P.eq[it.slot]=it; save(); closeModal(); haptic('medium'); toast('Надето: '+it.name); ui.bagFilter=null; ui.screen='hero'; ui.tab='equip'; render(); }
+function unequip(s){ P.bag.push(P.eq[s]); P.eq[s]=null; save(); closeModal(); render(); }
+function sell(id){ const i=P.bag.findIndex(x=>x.id===id); P.gold+=itemPrice(P.bag[i]); P.bag.splice(i,1); save(); closeModal(); render(); }
+function sellCommon(){ let g=0; P.bag=P.bag.filter(i=>{ if(i.r===0){g+=itemPrice(i);return false;} return true; }); P.gold+=g; save(); toast('Продано за 🪙'+g); render(); }
+
+function shopScreen(){
+  const lv=pLevel();
+  const offer=(e,n,d,price,cur,fn)=>`<div class="row"><span style="font-size:34px">${e}</span><div class="grow"><b>${n}</b><div class="muted">${d}</div></div>
+    <button class="btn" ${P[cur==='🪙'?'gold':'gems']<price?'disabled':''} onclick="${fn}">${cur} ${price}</button></div>`;
+  return topBar()+`<h2>🏪 Лавка</h2>`+
+    offer('📦','Сундук','случайная вещь уровня '+lv,80+lv*10,'🪙','buyChest(0)')+
+    offer('🎁','Редкий сундук','редкая или лучше',220+lv*20,'🪙','buyChest(1)')+
+    offer('👑','Королевский сундук','эпическая или легендарная','3','💎','buyChest(2)')+
+    `<div class="muted center" style="margin-top:14px">💎 кристаллы дают боссы (каждый 5-й этаж) и задания</div>`;
+}
+function buyChest(t){
+  const lv=pLevel(), price=[80+lv*10,220+lv*20,3][t], cur=t===2?'gems':'gold';
+  if(P[cur]<price) return; P[cur]-=price;
+  const it=makeItem(lv,t===0?0:t); P.bag.push(it); save(); haptic('heavy'); render(); itemModal(it);
+}
+
+function questsScreen(){
+  return topBar()+`<h2>⭐ Задания</h2>`+Object.keys(QUESTS).map(k=>{
+    const [e,n]=QUESTS[k], tg_=questTarget(k), v=Math.min(P.stats[k],tg_), rw=questReward(k);
+    return `<div class="row"><span style="font-size:28px">${e}</span><div class="grow"><b>${n}: ${tg_}</b>
+      <div class="muted">награда: 🪙 ${rw.gold}${rw.gems?' + 💎 '+rw.gems:''}</div><div class="prog"><i style="width:${v/tg_*100}%"></i></div></div>
+      <button class="btn ${v>=tg_?'green':'gray'}" ${v>=tg_?'':'disabled'} onclick="claim('${k}')">${v>=tg_?'Забрать':v+'/'+tg_}</button></div>`;
+  }).join('');
+}
+function claim(k){ if(P.stats[k]<questTarget(k)) return; const rw=questReward(k); P.gold+=rw.gold; P.gems+=rw.gems; P.qt[k]++; save(); haptic('heavy'); toast(`+🪙${rw.gold}${rw.gems?' +💎'+rw.gems:''}`); render(); }
+
+// ================== Забег ==================
+function startRun(){
+  const s=stats();
+  R={floor:0,hp:s.hp,max:s.hp,atk:s.atk,df:s.df,crit:s.crit,cd:0,def:false,mons:[],gold:0,gems:0,xp:0,kills:0,bosses:0,loot:[],state:'fight',offer:[],log:[],fx:[]};
+  nextFloor(); ui.screen='run'; haptic('medium'); render();
+}
+function nextFloor(){
+  R.floor++; R.state='fight'; R.def=false;
+  const scale=1+.15*(R.floor-1);
+  if (R.floor%5===0){
+    const [n,e,hp,atk,df]=BOSSES[Math.min(R.floor/5-1,BOSSES.length-1)];
+    const extra=Math.max(0,R.floor/5-BOSSES.length);
+    const H=Math.round(hp*scale*(1+extra*.5));
+    R.mons=[{n,e,hp:H,max:H,atk:atk+Math.floor(R.floor/5)+extra*3,df:df+extra,boss:1}];
+  } else {
+    const pool=MONSTERS.filter(m=>m[5]<=R.floor), cnt=Math.min(1+Math.floor(R.floor/3)+rnd(0,1),5);
+    R.mons=Array.from({length:cnt},()=>{const [n,e,hp,atk,df]=pick(pool), H=Math.round(hp*scale); return {n,e,hp:H,max:H,atk:atk+Math.floor(R.floor/3),df};});
+  }
+  ui.sel=0; R.log=[`🚪 Этаж ${R.floor}${R.floor%5===0?' — БОСС!':''}`];
+}
+const alive = () => R.mons.filter(m=>m.hp>0);
+const hit = (atk,df,mult=1) => Math.max(1, Math.floor(atk*mult+rnd(-1,2))-df);
+function fx(t,text,cls=''){ R.fx.push({t,text,cls}); }
+function selTarget(i){ if(busy||R.mons[i].hp<=0) return; ui.sel=i; haptic(); render(); }
+
+function act(kind){
+  if (busy||R.state!=='fight') return;
+  if (kind==='skill'&&R.cd>0) return;
+  let t=R.mons[ui.sel]; if(!t||t.hp<=0){ ui.sel=R.mons.indexOf(alive()[0]); t=R.mons[ui.sel]; }
+  const log=[]; R.def=false;
+  const dealt=(m,d,c)=>{ m.hp-=d; fx('m'+R.mons.indexOf(m),'-'+d,c?'crit':''); if(m.hp<=0) onKill(m,log); };
+  const crit=Math.random()<R.crit;
+  if (kind==='attack'){ const d=hit(R.atk,t.df,crit?2:1); log.push(`Ты бьёшь: ${t.n} −${d}${crit?' (крит!)':''}`); dealt(t,d,crit); }
+  else if (kind==='defend'){ R.def=true; log.push('Ты в защите 🛡️'); }
+  else {
+    R.cd=SKILL_CD+1; const c=P.cls;
+    if (c==='warrior'){ const d=hit(R.atk,t.df,crit?3:2); log.push(`Мощный удар: ${t.n} −${d}`); dealt(t,d,true); }
+    if (c==='mage'){ alive().forEach(m=>dealt(m,hit(R.atk,0,1.5),false)); log.push('Огненный шар 🔥 по всем врагам'); }
+    if (c==='rogue'){ const m=Math.random()<.5?3:1, d=hit(R.atk,t.df,m); log.push(`Удар в спину: ${t.n} −${d}${m===3?' 💥':''}`); dealt(t,d,m===3); }
+    if (c==='cleric'){ const h=8+R.atk*2; R.hp=Math.min(R.max,R.hp+h); fx('me','+'+h,'heal'); const d=hit(R.atk,t.df); log.push(`Свет ✨ +${h} HP, ${t.n} −${d}`); dealt(t,d,false); }
+  }
+  haptic(crit?'heavy':'light');
+  R.log=log; busy=true; render();
+  if (!alive().length){ setTimeout(()=>{ busy=false; floorCleared(); },500); return; }
+  setTimeout(enemyTurn,550);
+}
+function onKill(m,log){
+  R.kills++; const g=3+R.floor+(m.boss?20*R.floor/5:0); R.gold+=g; log.push(`☠️ ${m.n} повержен (+🪙${g})`);
+  if (m.boss){ R.bosses++; R.gems+=1+Math.floor(R.floor/10); }
+  if (alive().length) ui.sel=R.mons.indexOf(alive()[0]);
+}
+function enemyTurn(){
+  const log=[];
+  for (const m of alive()){
+    let d=hit(m.atk,R.df*(R.def?3:1)); if(R.def) d=Math.floor(d/2);
+    R.hp-=d; log.push(`${m.e} ${m.n} бьёт: −${d}`);
+    if (R.hp<=0) break;
+  }
+  R.log=R.log.concat(log);
+  fx('me','-'+log.reduce((a,l)=>a+(+l.split('−')[1]||0),0));
+  if (R.cd>0) R.cd--;
+  haptic('medium'); busy=false;
+  if (R.hp<=0){ R.hp=0; endRun(true); return; }
+  render();
+}
+function floorCleared(){
+  R.xp+=10*R.floor; R.state='upgrade';
+  R.offer=Object.keys(UPGRADES).sort(()=>Math.random()-.5).slice(0,3);
+  R.hp=Math.min(R.max,R.hp+Math.floor(R.max/5));
+  const boss=R.floor%5===0;
+  if (boss||Math.random()<.4){ const it=makeItem(Math.max(R.floor,pLevel()),boss?1:0); R.loot.push(it); R.log.push(`🎁 Добыча: ${it.name}`); }
+  R.log.push(`🏆 Этаж ${R.floor} пройден! +${10*R.floor} опыта`);
+  haptic('heavy'); render();
+}
+function pickUp(k){ UPGRADES[k][2](R); nextFloor(); render(); }
+function endRun(dead){
+  const lostGold = dead ? Math.floor(R.gold/2) : 0;
+  R.state='over'; R.dead=dead; R.lost=lostGold;
+  const before=pLevel();
+  P.xp+=R.xp; P.gold+=R.gold-lostGold; P.gems+=R.gems; P.bag.push(...R.loot);
+  const cleared = dead ? R.floor-1 : R.floor;
+  P.best=Math.max(P.best,cleared);
+  P.stats.kills+=R.kills; P.stats.floors+=cleared; P.stats.bosses+=R.bosses; P.stats.runs++;
+  R.lvlup = pLevel()>before;
+  save(); render();
+}
+
+function surrender(){
+  const q='Сдаться? Половина золота забега пропадёт.';
+  if (tg&&tg.showConfirm) tg.showConfirm(q,ok=>{ if(ok) endRun(true); });
+  else if (confirm(q)) endRun(true);
+}
+function runScreen(){
+  if (R.state==='over'){
+    return `<div class="card center" style="margin-top:30px;padding:24px">
+      <div style="font-size:64px">${R.dead?'💀':'🏕️'}</div>
+      <h2>${R.dead?'Ты пал на этаже '+R.floor:'Ты вернулся в лагерь'}</h2>
+      <div class="cmp" style="justify-content:center"><span>✨ +${R.xp} опыта</span><span>🪙 +${R.gold-R.lost}</span>${R.gems?`<span>💎 +${R.gems}</span>`:''}<span>⚔️ ${R.kills} врагов</span></div>
+      ${R.dead&&R.lost?`<div class="muted">Потеряно при гибели: 🪙 ${R.lost}. В следующий раз можно уйти с добычей между этажами.</div>`:''}
+      ${R.lvlup?`<div style="color:var(--gold);font-weight:800;margin-top:8px">Новый уровень: ${pLevel()}!</div>`:''}
+      ${R.loot.length?`<div class="grid" style="margin-top:12px">${R.loot.map(i=>itemCell(i,'')).join('')}</div>`:''}
+      <button class="btn" style="margin-top:16px;width:100%" onclick="R=null;go('hero')">В лагерь</button></div>`;
+  }
+  const c=CLASSES[P.cls];
+  let html=`<div class="fhead"><span class="pill">🏰 Этаж ${R.floor}</span><span class="pill">🪙 ${R.gold}${R.gems?' · 💎 '+R.gems:''}</span>
+    <button class="btn gray" style="padding:7px 10px" onclick="surrender()">🏳️</button></div>`;
+  html+=`<div class="foes">${R.mons.map((m,i)=>`<div id="m${i}" class="foe ${m.boss?'boss':''} ${m.hp<=0?'dead':''} ${i===ui.sel&&R.state==='fight'?'sel':''}" onclick="selTarget(${i})">
+    <div class="em">${m.e}</div><div class="nm">${m.n}</div><div class="hp"><i style="width:${Math.max(0,m.hp)/m.max*100}%"></i></div><div class="hpt">${Math.max(0,m.hp)}/${m.max}</div></div>`).join('')}</div>`;
+  html+=`<div class="card me" id="me"><div class="pic">${heroSVG(P.cls,P.eq)}</div><div style="flex:1">
+    <b>${esc(P.name)}</b> <span class="muted">${c.name}</span>
+    <div class="hp me" style="margin-top:6px;height:12px"><i style="width:${R.hp/R.max*100}%"></i></div><div class="hpt">❤️ ${R.hp}/${R.max} · 🗡️ ${R.atk} · 🛡️ ${R.df} · 🎯 ${Math.round(R.crit*100)}%</div>
+    <div class="log">${R.log.slice(-4).map(esc).join('<br>')}</div></div></div>`;
+  if (R.state==='fight'){
+    html+=`<div class="acts"><button class="btn red" onclick="act('attack')">⚔️<br>Атака</button>
+      <button class="btn" ${R.cd>0?'disabled':''} onclick="act('skill')">✨<br>${R.cd>0?'Через '+R.cd:c.skill}</button>
+      <button class="btn gray" onclick="act('defend')">🛡️<br>Защита</button></div>
+      <div class="muted center" style="margin-top:8px">Нажми на врага, чтобы выбрать цель</div>`;
+  } else {
+    html+=`<h2 style="margin-top:14px">Выбери улучшение</h2><div class="up3">${R.offer.map(k=>`<button class="btn" onclick="pickUp('${k}')">${UPGRADES[k][0]} ${UPGRADES[k][1]}</button>`).join('')}</div>
+      <button class="btn gray" style="width:100%;margin-top:10px" onclick="endRun(false)">🏕️ Уйти с добычей (сохранить всё)</button>`;
+  }
+  return html;
+}
+
+// ================== Рендер ==================
+function render(){
+  const s=ui.screen;
+  if (s==='run'&&R) $app.innerHTML=runScreen();
+  else $app.innerHTML=(s==='bag'?bagScreen():s==='shop'?shopScreen():s==='quests'?questsScreen():heroScreen())+navBar();
+  if (R&&R.fx.length){
+    for (const f of R.fx){
+      const el=document.getElementById(f.t); if(!el) continue;
+      const d=document.createElement('div'); d.className='dmg '+f.cls; d.textContent=f.text; el.appendChild(d);
+      if (!f.cls.includes('heal')) { el.classList.remove('shake'); void el.offsetWidth; el.classList.add('shake'); }
+    }
+    R.fx=[];
+  }
+}
+render();
+</script>
+<script async src="https://telegram.org/js/telegram-web-app.js" onload="tgInit()"></script>
+</body>
+</html>
