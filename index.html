@@ -169,8 +169,8 @@ h2{font-size:17px;margin:20px 2px 10px}
 <script>
 // ===================== ДАННЫЕ =====================
 const CLASSES={
-  paladin:{n:'Паладин Целест',e:'🛡️',col:'#b8902a',hp:145,spd:145,dmg:18,rate:.44,range:58,kind:'melee',block:.15,sk:'Щит веры',ske:'🛡️',skd:'3 с щита: урон −80%, снаряды разбиваются, в конце удар щитом с оглушением',cd:7,d:'Меч и щит, 15% шанс заблокировать удар'},
-  sorc:{n:'Волшебница',e:'🔮',col:'#7a4fd6',hp:80,spd:150,dmg:14,rate:.48,range:300,kind:'shot',ps:360,pr:7,sk:'Стихийная нова',ske:'🔥',skd:'Нова текущей стихией, затем смена: огонь → лёд → молния',cd:5.5,d:'Огонь поджигает, лёд замораживает, молния бьёт цепью'},
+  paladin:{n:'Паладин Целест',e:'🛡️',col:'#b8902a',hp:165,spd:145,dmg:18,rate:.44,range:58,kind:'melee',block:.15,sk:'Щит веры',ske:'🛡️',skd:'3 с щита: урон −80%, снаряды разбиваются, в конце удар щитом с оглушением',cd:7,d:'Меч и щит, 15% шанс заблокировать удар'},
+  sorc:{n:'Волшебница',e:'🔮',col:'#7a4fd6',hp:90,spd:150,dmg:15.5,rate:.48,range:300,kind:'shot',ps:360,pr:7,sk:'Стихийная нова',ske:'🔥',skd:'Нова текущей стихией, затем смена: огонь → лёд → молния',cd:5.5,d:'Огонь поджигает, лёд замораживает, молния бьёт цепью'},
   archer:{n:'Лучник',e:'🏹',col:'#3f8a4a',hp:98,spd:165,dmg:14,rate:.4,range:340,kind:'shot',ps:620,pr:4,pc:'#f4e3b5',pierce:1,crit:.15,sk:'Залп',ske:'🎯',skd:'7 стрел веером, каждая пробивает 3 врагов',cd:4.5,d:'Дальние стрелы пробивают врагов, +15% крита по слабым местам'},
   thief:{n:'Грабитель',e:'🗡️',col:'#3a3f55',hp:82,spd:180,dmg:7,rate:.22,range:250,kind:'shot',ps:540,pr:4,pc:'#cfe8c0',sk:'Ядовитый веер',ske:'🌪️',skd:'Рывок и веер из 7 кинжалов с двойным ядом',cd:4,d:'Отравленные кинжалы, яд копится на враге'},
 };
@@ -191,19 +191,19 @@ const MOBS={
 };
 const ELC={burn:'#ff7a1a',cold:'#8fd8ff',poison:'#7be35b'},ELN={burn:'Огненный',cold:'Ледяной',poison:'Ядовитый'};
 const BOSSES={
-  slimeKing:{n:'Король слизней',draw:'slime',col:'#3fb34a',hp:460,dmg:13,spd:58,r:36,phases:[{pats:['radial','summon','fan']},{at:.5,pats:['slimerain','radial','charge','fan','slimerain','summon','spiral']}]},
-  lich:{n:'Король-лич',draw:'skel',col:'#d8c8ff',tint:'#b26bff',hp:560,dmg:14,spd:52,r:36,fx:'cold',phases:[{pats:['bonewall','summon','radial','teleport']},{at:.5,pats:['beam','bonewall','teleport','summon','beam','radial'],fast:1}]},
-  icequeen:{n:'Ледяная королева',draw:'ghost',col:'#bfe8ff',tint:'#8fd8ff',hp:800,dmg:15,spd:60,r:36,fx:'cold',phases:[{pats:['blizzard','stomp','spiral','teleport']},{at:.5,pats:['blizzard','beam','shout','blizzard','spiral','teleport'],cold:1,fast:1}]},
-  impmother:{n:'Матерь бесов',draw:'imp',col:'#c0392b',hp:1000,dmg:17,spd:70,r:38,fx:'burn',phases:[{pats:['meteor','teleport','summon','fireball']},{at:.55,pats:['meteor','meteor','teleport','triple','summon']},{at:.25,pats:['meteor','beam2','teleport','triple'],fast:1}]},
-  abysseye:{n:'Око бездны',draw:'eye',col:'#c0392b',hp:1450,dmg:19,spd:40,r:40,fx:'poison',phases:[{pats:['beam','spiral','radial']},{at:.6,pats:['beam2','summon','spiral','meteor']},{at:.3,pats:['beam2','meteor','spiral','beam2','teleport'],fast:1}]},
-  giant:{n:'Ледяной великан',draw:'giant',col:'#a9c6dc',hp:760,dmg:15,spd:50,r:40,fx:'cold',phases:[{pats:['swing','stomp','shout','swing']},{at:.5,pats:['throw','blizzard','swing','shout','stomp','blizzard','throw'],cold:1}]},
-  cerberus:{n:'Цербер',draw:'cerberus',col:'#5a2a22',hp:1000,dmg:17,spd:66,r:40,fx:'burn',phases:[{pats:['fireball','charge','fireball','tail']},{at:.55,pats:['triple','meteor','charge','tail','triple','meteor','fireball']},{at:.25,pats:['triple','tail','charge','triple'],fast:1}]},
-  demon:{n:'Демон бездны',draw:'orc',col:'#b0302b',hp:1500,dmg:20,spd:62,r:38,fx:'burn',phases:[{pats:['charge','radial','fan']},{at:.6,pats:['charge','beam','spiral','fan','summon','beam']},{at:.25,pats:['spiral','radial','charge','fan','summon'],fast:1}]},
+  slimeKing:{n:'Король слизней',draw:'slime',col:'#3fb34a',hp:460,dmg:13,spd:58,r:36,phases:[{pats:['radial','summon','fan']},{at:.6,pats:['slimerain','radial','charge','fan','shotgun','summon','spiral']},{at:.25,pats:['slimerain','chain3','pulse','slimerain','cage','spiral'],fast:1}]},
+  lich:{n:'Король-лич',draw:'skel',col:'#d8c8ff',tint:'#b26bff',hp:560,dmg:14,spd:52,r:36,fx:'cold',phases:[{pats:['bonewall','summon','radial','teleport']},{at:.6,pats:['beam','bonewall','teleport','summon','pulse','radial']},{at:.25,pats:['beam2','bonewall','teleport','cross','summon','cage'],fast:1}]},
+  icequeen:{n:'Ледяная королева',draw:'ghost',col:'#bfe8ff',tint:'#8fd8ff',hp:800,dmg:15,spd:60,r:36,fx:'cold',phases:[{pats:['blizzard','stomp','spiral','teleport']},{at:.6,pats:['blizzard','beam','shout','shotgun','spiral','teleport'],cold:1},{at:.25,pats:['blizzard','beam2','cage','pulse','teleport','cross'],cold:1,fast:1}]},
+  impmother:{n:'Матерь бесов',draw:'imp',col:'#c0392b',hp:1000,dmg:17,spd:70,r:38,fx:'burn',phases:[{pats:['meteor','teleport','summon','fireball']},{at:.55,pats:['meteor','meteor','teleport','triple','summon']},{at:.25,pats:['meteor','beam2','teleport','cage','shotgun','pulse'],fast:1}]},
+  abysseye:{n:'Око бездны',draw:'eye',col:'#c0392b',hp:1450,dmg:19,spd:40,r:40,fx:'poison',phases:[{pats:['beam','spiral','radial']},{at:.6,pats:['beam2','summon','spiral','meteor']},{at:.3,pats:['beam2','cage','spiral','cross','pulse','teleport'],fast:1}]},
+  giant:{n:'Ледяной великан',draw:'giant',col:'#a9c6dc',hp:760,dmg:15,spd:50,r:40,fx:'cold',phases:[{pats:['swing','stomp','shout','swing']},{at:.6,pats:['throw','blizzard','swing','shout','stomp','shotgun','throw'],cold:1},{at:.25,pats:['chain3','blizzard','cage','shout','pulse','throw'],cold:1,fast:1}]},
+  cerberus:{n:'Цербер',draw:'cerberus',col:'#5a2a22',hp:1000,dmg:17,spd:66,r:40,fx:'burn',phases:[{pats:['fireball','charge','fireball','tail']},{at:.55,pats:['triple','meteor','charge','tail','triple','meteor','fireball']},{at:.25,pats:['triple','chain3','tail','cage','meteor','cross'],fast:1}]},
+  demon:{n:'Демон бездны',draw:'orc',col:'#b0302b',hp:1500,dmg:20,spd:62,r:38,fx:'burn',phases:[{pats:['charge','radial','fan']},{at:.6,pats:['charge','beam','spiral','fan','summon','beam']},{at:.25,pats:['spiral','chain3','beam2','pulse','cross','cage'],fast:1}]},
 };
 const BOSS_ART={giant:'giantheart',cerberus:'cerbfang',slimeKing:'slimecrown',demon:'demonhorn',lich:'lichphyl',icequeen:'icecrown',impmother:'impheart',abysseye:'abyssgaze'};
 const BOSS_ALT={slimeKing:['lich'],giant:['icequeen'],cerberus:['impmother'],demon:['abysseye']};
 const DIFFS=[
-  {n:'Лёгкая',e:'🟢',dc:'#4cd97b',floors:3,hp:1.25,dmg:1.2,cnt:1.15,rew:1,fs:1,lv:0,d:'Обычные атаки монстров. Миры: катакомбы и пещеры.'},
+  {n:'Лёгкая',e:'🟢',dc:'#4cd97b',floors:3,hp:1.1,dmg:1.05,cnt:1.15,rew:1,fs:1,lv:0,d:'Обычные атаки монстров. Миры: катакомбы и пещеры.'},
   {n:'Нормальная',e:'🔵',dc:'#4da3ff',floors:4,hp:1.3,dmg:1.2,cnt:1.15,rew:1.8,fs:1.15,lv:1,d:'Монстры получают новые атаки, 15% стихийных монстров.'},
   {n:'Тяжёлая',e:'🟠',dc:'#ffc23d',floors:5,hp:1.45,dmg:1.3,cnt:1.2,rew:2.8,fs:1.25,lv:2,d:'Рикошеты, паутина, раскол слизней, 30% стихийных монстров.'},
   {n:'Кошмар',e:'🔴',dc:'#ff4d5e',floors:6,hp:1.85,dmg:1.55,cnt:1.15,rew:4.5,fs:1.4,lv:3,d:'Все атаки монстров, 45% стихийных монстров. Любые миры с первого этажа.'}];
@@ -217,8 +217,8 @@ const BIOMES=[
 const UR=[{n:'Обычное',c:'#b8b2c4',m:1},{n:'Необычное',c:'#4cd97b',m:1.3},{n:'Редкое',c:'#4da3ff',m:1.65},{n:'Эпическое',c:'#b26bff',m:2.1},{n:'Легендарное',c:'#ff9b2e',m:2.8}],UPW=[50,27,14,7,2];
 const RN_=Math.round,P1=v=>Math.round(v*10)/10,MU=m=>m>=2?2:1;
 const UPGRADES=[
-  {id:'dmg',e:'🗡️',n:'Острое оружие',d:m=>`+${RN_(20*m)}% урона`,f:(p,m)=>p.dmg*=1+.2*m},
-  {id:'rate',e:'⚡',n:'Ярость',d:m=>`+${RN_(15*m)}% скорость атаки`,f:(p,m)=>p.rate/=1+.15*m},
+  {id:'dmg',e:'🗡️',n:'Острое оружие',d:m=>`+${RN_(20*m)}% урона`,f:(p,m)=>addDmg(p,.2*m)},
+  {id:'rate',e:'⚡',n:'Ярость',d:m=>`+${RN_(15*m)}% скорость атаки`,f:(p,m)=>addAsp(p,.15*m)},
   {id:'hp',e:'❤️',n:'Крепость',d:m=>`+${RN_(20*m)} к макс. здоровью и лечение`,f:(p,m)=>{p.max+=RN_(20*m);heal(RN_(20*m))}},
   {id:'spd',e:'👟',n:'Лёгкие ноги',d:m=>`+${RN_(10*m)}% скорость бега`,f:(p,m)=>p.spd*=1+.1*m},
   {id:'crit',e:'💥',n:'Меткость',d:m=>`+${RN_(8*m)}% шанс крита`,f:(p,m)=>p.crit+=.08*m},
@@ -241,20 +241,20 @@ const CLASS_UP={
     {id:'pal_block',e:'🧱',n:'Стойкость',d:m=>`+${RN_(8*m)}% шанс заблокировать удар`,max:4,f:(p,m)=>p.block=Math.min(.6,p.block+.08*m)},
     {id:'pal_holy',e:'✨',n:'Священный меч',d:m=>{const l=(G&&G.upc&&G.upc.pal_holy)||0;return `${['Каждый 3-й взмах','Каждый 2-й взмах','Каждый взмах'][Math.min(2,l)]} пускает волну света (урон ${RN_(90*m)}%)`},max:3,f:(p,m)=>{p.holy=Math.max(p.holy||0,.9*m);p.holyN=Math.max(1,(p.holyN||4)-1)}},
     {id:'pal_heal',e:'💛',n:'Благословение',fixed:3,d:m=>'Удар щитом лечит 15% здоровья',max:1,f:p=>p.bashHeal=1},
-    {id:'pal_zeal',e:'🔥',n:'Праведный гнев',d:m=>`+${RN_(12*m)}% урона и +${RN_(8*m)}% скорость атаки`,f:(p,m)=>{p.dmg*=1+.12*m;p.rate/=1+.08*m}}],
+    {id:'pal_zeal',e:'🔥',n:'Праведный гнев',d:m=>`+${RN_(12*m)}% урона и +${RN_(8*m)}% скорость атаки`,f:(p,m)=>{addDmg(p,.12*m);addAsp(p,.08*m)}}],
   sorc:[
     {id:'sor_multi',e:'🔮',n:'Двойные чары',d:m=>`+${MU(m)} снаряд за атаку`,f:(p,m)=>p.multi+=MU(m)},
     {id:'sor_burn',e:'🔥',n:'Жар',d:m=>`Горение наносит на ${RN_(60*m)}% больше урона`,f:(p,m)=>p.burnM=(p.burnM||1)+.6*m},
     {id:'sor_ice',e:'❄️',n:'Вечная мерзлота',fixed:2,d:m=>'Лёд накладывает +1 стак холода',max:2,f:p=>p.iceN=(p.iceN||1)+1},
     {id:'sor_chain',e:'⚡',n:'Цепная молния',d:m=>`Молния прыгает ещё на ${MU(m)} врага`,max:3,f:(p,m)=>p.chainN=(p.chainN||0)+MU(m)},
     {id:'sor_nova',e:'💫',n:'Большая нова',d:m=>`+${RN_(8*m)} снарядов в «Стихийной нове»`,f:(p,m)=>p.novaN=(p.novaN||0)+RN_(8*m)},
-    {id:'sor_fast',e:'🌀',n:'Быстрые чары',d:m=>`+${RN_(15*m)}% скорость атаки и полёта снарядов`,f:(p,m)=>{p.rate/=1+.15*m;p.rangeM=(p.rangeM||1)*(1+.1*m)}}],
+    {id:'sor_fast',e:'🌀',n:'Быстрые чары',d:m=>`+${RN_(15*m)}% скорость атаки и полёта снарядов`,f:(p,m)=>{addAsp(p,.15*m);p.rangeM=(p.rangeM||1)*(1+.1*m)}}],
   archer:[
     {id:'arc_multi',e:'🏹',n:'Двойная тетива',d:m=>`+${MU(m)} стрела за выстрел`,f:(p,m)=>p.multi+=MU(m)},
     {id:'arc_pierce',e:'🪡',n:'Бронебойные стрелы',d:m=>`Пробивают +${RN_(2*m)} врага и быстрее сбивают броню`,f:(p,m)=>{p.pierce+=RN_(2*m);p.armorM=Math.max(p.armorM||1,1+m)}},
     {id:'arc_crit',e:'🎯',n:'Слабое место',d:m=>`+${RN_(10*m)}% крита, криты сильнее`,f:(p,m)=>{p.crit+=.1*m;p.critM+=.3*m}},
     {id:'arc_volley',e:'🌧️',n:'Ливень стрел',d:m=>`+${RN_(4*m)} стрелы в «Залпе»`,f:(p,m)=>p.volN=(p.volN||0)+RN_(4*m)},
-    {id:'arc_range',e:'🦅',n:'Орлиный глаз',d:m=>`+${RN_(25*m)}% дальность и скорость стрел, +${RN_(8*m)}% урона`,f:(p,m)=>{p.rangeM=(p.rangeM||1)*(1+.25*m);p.dmg*=1+.08*m}},
+    {id:'arc_range',e:'🦅',n:'Орлиный глаз',d:m=>`+${RN_(25*m)}% дальность и скорость стрел, +${RN_(8*m)}% урона`,f:(p,m)=>{p.rangeM=(p.rangeM||1)*(1+.25*m);addDmg(p,.08*m)}},
     {id:'arc_slow',e:'🕸️',n:'Ловчие стрелы',fixed:2,d:m=>'Стрелы замедляют врагов',max:1,f:p=>p.slowHit=1}],
   thief:[
     {id:'thf_multi',e:'🗡️',n:'Лишний кинжал',d:m=>`+${MU(m)} кинжал за бросок`,f:(p,m)=>p.multi+=MU(m)},
@@ -277,7 +277,7 @@ const ARTIFACTS=[
   {id:'flame',e:'🔥',n:'Пламенная печать',d:'Атаки поджигают врагов',f:p=>{}},
   {id:'frost',e:'❄️',n:'Ледяное сердце',d:'Атаки накладывают холод, 4 стака замораживают',f:p=>{}},
   {id:'venom',e:'🧪',n:'Флакон яда',d:'Атаки отравляют врагов',f:p=>{}},
-  {id:'glass',e:'🍷',n:'Стеклянный клинок',d:'+45% урона, но −25 к макс. здоровью',f:p=>{p.dmg*=1.45;p.max=Math.max(20,p.max-25);p.hp=Math.min(p.hp,p.max)}},
+  {id:'glass',e:'🍷',n:'Стеклянный клинок',d:'+45% урона, но −25 к макс. здоровью',f:p=>{addDmg(p,.45);p.max=Math.max(20,p.max-25);p.hp=Math.min(p.hp,p.max)}},
   {id:'turtle',e:'🐢',n:'Панцирь черепахи',d:'+60 к макс. здоровью, −10% скорость бега',f:p=>{p.max+=60;heal(60);p.spd*=.9}},
   {id:'magnet',e:'🧲',n:'Магнит',d:'Котлетки, опыт и сердечки летят к тебе издалека',f:p=>{}},
   {id:'purse',e:'👛',n:'Жадный кошель',d:'+50% монет с монстров',f:p=>p.ckM=(p.ckM||1)+.5},
@@ -303,19 +303,19 @@ const ARTIFACTS=[
   {id:'echo',e:'🔁',n:'Эхо',d:'Умение срабатывает второй раз через полсекунды',f:p=>{}},
   {id:'soul',e:'👻',n:'Пожиратель душ',d:'Каждое убийство ускоряет перезарядку умения на 0.6 с',f:p=>{}},
   {id:'heartstone',e:'💗',n:'Камень сердца',d:'+3 HP за каждое убийство',f:p=>{}},
-  {id:'cheetah',e:'🐆',n:'Лапа гепарда',d:'+20% скорость бега и +12% скорость атаки',f:p=>{p.spd*=1.2;p.rate/=1.12}},
+  {id:'cheetah',e:'🐆',n:'Лапа гепарда',d:'+20% скорость бега и +12% скорость атаки',f:p=>{p.spd*=1.2;addAsp(p,.12)}},
   {id:'critheal',e:'🩹',n:'Кровавая удача',d:'+8% крита, каждый крит лечит 3 HP',f:p=>p.crit+=.08},
   {id:'bell',e:'🔔',n:'Колокол изгнания',d:'Раз в 7 секунд волна отбрасывает и ранит врагов вокруг',f:p=>{}},
   {id:'secondwind',e:'🫁',n:'Второе дыхание',d:'Когда здоровья меньше 30%, лечит 35% (раз за комнату)',f:p=>{}},
   {id:'pcloud',e:'☁️',n:'Ядовитое облако',d:'Убитые враги отравляют всех рядом',f:p=>{}},
-  {id:'lichphyl',boss:1,e:'⚱️',n:'Филактерия лича',d:'+1 воскрешение и +10% урона',f:p=>{p.revive=(p.revive||0)+1;p.dmg*=1.1}},
+  {id:'lichphyl',boss:1,e:'⚱️',n:'Филактерия лича',d:'+1 воскрешение и +10% урона',f:p=>{p.revive=(p.revive||0)+1;addDmg(p,.1)}},
   {id:'icecrown',boss:1,e:'💠',n:'Корона королевы',d:'Иммунитет к холоду, атаки замедляют врагов',f:p=>{p.res.cold=1;p.slowHit=1}},
   {id:'impheart',boss:1,e:'❤️‍🔥',n:'Сердце матери бесов',d:'+1 заряд рывка, рывок обжигает врагов',f:p=>{p.dashN++;p.dashC++;p.dashDmg=(p.dashDmg||0)+.8}},
-  {id:'abyssgaze',boss:1,e:'👁️',n:'Взгляд бездны',d:'+25% урона и +10% крита',f:p=>{p.dmg*=1.25;p.crit+=.1}},
-  {id:'cerbfang',boss:1,e:'🐕',n:'Клык Цербера',d:'+15% урона, атаки поджигают и пускают кровь',f:p=>p.dmg*=1.15},
+  {id:'abyssgaze',boss:1,e:'👁️',n:'Взгляд бездны',d:'+25% урона и +10% крита',f:p=>{addDmg(p,.25);p.crit+=.1}},
+  {id:'cerbfang',boss:1,e:'🐕',n:'Клык Цербера',d:'+15% урона, атаки поджигают и пускают кровь',f:p=>addDmg(p,.15)},
   {id:'giantheart',boss:1,e:'🏔️',n:'Сердце великана',d:'+40 HP, тебя нельзя оглушить или заморозить',f:p=>{p.max+=40;heal(40)}},
   {id:'slimecrown',boss:1,e:'👑',n:'Корона слизней',d:'+50% опыта с монстров',f:p=>{}},
-  {id:'demonhorn',boss:1,e:'😈',n:'Рог демона',d:'+30% урона, но −15 к макс. здоровью',f:p=>{p.dmg*=1.3;p.max=Math.max(20,p.max-15);p.hp=Math.min(p.hp,p.max)}},
+  {id:'demonhorn',boss:1,e:'😈',n:'Рог демона',d:'+30% урона, но −15 к макс. здоровью',f:p=>{addDmg(p,.3);p.max=Math.max(20,p.max-15);p.hp=Math.min(p.hp,p.max)}},
 ];
 const META={hp:{e:'❤️',n:'Здоровье',d:'+8 HP'},dmg:{e:'🗡️',n:'Сила',d:'+5% урона'},spd:{e:'👟',n:'Ловкость',d:'+3% скорости'},crit:{e:'🎯',n:'Удача',d:'+2% крита'}};
 
@@ -496,6 +496,7 @@ function newRun(){
   const p={x:0,y:0,r:12,cls:S.cls,max:h.max,dmg:h.dmg,spd:h.spd,rate:h.rate,crit:h.crit,critM:h.critM,el:0,shield:0,bash:0,block:h.block,fxs:{},hazT:0,dr:h.dr,regen:h.regen,shX:h.shX,burnM:h.burnM,psnM:h.psnM,evade:h.evade,
     multi:0,life:0,cdm:h.cdm,pierce:c.pierce||0,dashCd:1.1,dashN:1,dashC:1,res:{},ultM:1,atkT:0,skT:0,dashT:0,dashing:0,inv:0,fx:0,fy:1,aim:Math.PI/2,swing:0,hurt:0,spin:0,ring:0,moving:false,twinT:0,revive:0,arts:[]};
   p.hp=p.max;
+  p.dmgB=p.dmg;p.rateB=p.rate;
   G={dif:DIFFS[S.dg],d:Object.assign({},BIOMES[0],DIFFS[S.dg]),bio:-1,di:S.dg,floor:0,p,en:[],bul:[],items:[],parts:[],texts:[],cookies:0,xp:0,lvl:1,kills:0,state:'play',shake:0,time:0,picks:[],portalLock:true,shopMsg:0,haz:[],rings:[],bolts:[],loot:[]};
   nextFloor()}
 const xpNeed=()=>10+G.lvl*9;
@@ -528,10 +529,12 @@ const SHOP=[
   {k:'chest',e:'🎁',n:'Тайный сундук',d:'Случайный артефакт',p0:55,pf:14}];
 function shopApply(pd){const p=G.p;
   if(pd.k==='potion')heal(p.max*.5);if(pd.k==='maxhp'){p.max+=15;heal(15)}if(pd.k==='scroll')G.picks.push({t:'Свиток улучшения',s:'Выбери улучшение'});
-  if(pd.k==='whet')p.dmg*=1.1;if(pd.k==='boots')p.spd*=1.08;
+  if(pd.k==='whet')addDmg(p,.1);if(pd.k==='boots')p.spd*=1.08;
   if(pd.k==='chest'){const av=ARTIFACTS.filter(a=>!a.boss&&!p.arts.includes(a.id));if(av.length){const A=pick(av);p.arts.push(A.id);A.f(p);banner(`${A.e} ${A.n}`);toast(A.d)}else heal(p.max)}}
+function addDmg(p,x){p.dmg+=(p.dmgB||p.dmg)*x}
+function addAsp(p,x){p.asp=(p.asp||0)+x;p.rate=(p.rateB||p.rate)/(1+p.asp)}
 function runPow(){let n=0;for(const k in (G.upc||{}))n+=G.upc[k];return n+(G.p?G.p.arts.length*1.5:0)}
-function scaleM(){const f=(G.floor-1)*(G.d.fs||1),w=runPow();return{hp:G.d.hp*(.82+.36*f)*(1+.05*w),dmg:G.d.dmg*(.85+.15*f)*(1+.022*w),w}}
+function scaleM(){const f=(G.floor-1)*(G.d.fs||1),w=runPow();return{hp:G.d.hp*(.92+.34*f)*(1+.035*w),dmg:G.d.dmg*(.9+.14*f)*(1+.015*w),w}}
 function mobPool(){return G.d.mobs.slice(0,Math.min(G.d.mobs.length,2+G.floor))}
 function freeSpot(minD){for(let i=0;i<300;i++){const x=rnd(1,R.w-2),y=rnd(1,R.h-2);if(R.t[y*R.w+x]!==1)continue;const px=x*T+T/2,py=y*T+T/2;if(Math.hypot(px-G.p.x,py-G.p.y)>minD)return{x:px,y:py}}return{x:R.cx,y:T*2}}
 function spawnWave(type){
@@ -546,9 +549,9 @@ function spawnMob(k,x,y,M){const b=MOBS[k];const e={kind:k,draw:b.draw||k,n:b.n,
   G.en.push(e);return e}
 function spawnBoss(){
   const M=scaleM(),last=G.floor===G.d.floors;let b;
-  if(last){G.bossK=pick([G.d.boss].concat(BOSS_ALT[G.d.boss]||[]));const B=BOSSES[G.bossK];b={...B,hp:B.hp*G.d.hp*1.25*(1+.04*M.w),dmg:B.dmg*G.d.dmg*1.05*(1+.01*M.w)}}
-  else{const k=pick(mobPool()),m=MOBS[k];b={n:'Страж этажа: '+m.n,draw:m.draw||k,col:m.col,tint:m.tint,hp:360*M.hp*(1+.015*M.w),dmg:m.dmg*M.dmg*1.2,spd:m.spd*.7,r:30,fx:m.fx,
-    phases:[{pats:['radial','fan','charge']},{at:.5,pats:['radial','fan','summon','charge','spiral'].concat(G.dif.lv>=1?[pick(['teleport','bonewall','meteor','slimerain'])]:[])}]}}
+  if(last){G.bossK=pick([G.d.boss].concat(BOSS_ALT[G.d.boss]||[]));const B=BOSSES[G.bossK];b={...B,hp:B.hp*G.d.hp*1.9*[.7,.9,1,1.1][G.dif.lv]*(1+.06*M.w),dmg:B.dmg*G.d.dmg*1.15*(1+.02*M.w)}}
+  else{const k=pick(mobPool()),m=MOBS[k];b={n:'Страж этажа: '+m.n,draw:m.draw||k,col:m.col,tint:m.tint,hp:400*M.hp*[.6,.85,1,1.1][G.dif.lv],dmg:m.dmg*M.dmg*1.2,spd:m.spd*.7,r:30,fx:m.fx,
+    phases:[{pats:['radial','fan','charge',pick(['shotgun','pulse'])]},{at:.6,pats:['radial','fan','summon','chain3','spiral',pick(['teleport','bonewall','meteor','slimerain'])]},{at:.25,pats:['pulse','cross','chain3','shotgun',pick(['cage','meteor','bonewall'])],fast:1}].slice(0,G.dif.lv>=1?3:2)}}
   const e={kind:'boss',bk:last?G.bossK:null,draw:b.draw,n:b.n,col:b.col,tint:b.tint,x:R.cx,y:T*4,r:b.r,hp:b.hp,max:b.hp,dmg:b.dmg,spd:b.spd,ai:'boss',phases:b.phases,phase:0,pats:b.phases[0].pats,pi:0,xp:30,boss:true,
     crown:b.draw!=='cerberus'&&b.draw!=='giant',fxk:b.fx,armor:0,armorMax:0,t:1.5,kx:0,ky:0,flash:0,st:0,face:1,ph:0,spawn:1,lx:0,ly:1,thornT:0,orbT:0,dodgeT:0,fxs:{}};
   G.en.push(e);banner(b.n);snd('roar');musPlay('boss')}
@@ -568,7 +571,7 @@ function addArt(x,y,bk){
   R.ped.push({x,y,art:id});return true}
 function roomCleared(){snd('clear');
   if(R.waves>0){R.waves--;spawnWave('normal');toast('Новая волна!');return}
-  RN.cleared=true;haptic('heavy');let msg='Комната зачищена';
+  RN.cleared=true;haptic('heavy');for(const it of G.items)if(it.k!=='heart')it.vac=1;let msg='Комната зачищена';
   if(RN.type==='elite'){msg='Минибосс повержен! Забери артефакт';if(!addArt(R.cx,R.cy-T*2.5)){msg='Минибосс повержен';G.picks.push({t:'Минибосс повержен',s:'Выбери улучшение'})}}
   if(RN.type==='strong'){msg='Усиленная комната зачищена!';G.picks.push({t:'Высокая награда',s:'Выбери улучшение'});for(let i=0;i<12;i++)G.items.push({k:'cookie',x:R.cx+rnd(-30,30),y:R.cy+rnd(-30,30),t:0})}
   if(RN.type==='altar'){msg='Алтарь здоровья пробудился';R.ped.push({x:R.cx,y:R.cy-T*2.5,altar:1})}
@@ -602,19 +605,20 @@ function tickFx(t,dt){
   return(1-(t===G.p?.08:t.boss?.06:.12)*Math.min(5,F.cold||0))*(F.slow>0?(t.boss?.75:.5):1)}
 function dotHit(t,v){
   if(t===G.p){const p=G.p;if(G.state!=='play')return;p.hp-=v;G.texts.push({x:p.x+rnd(-6,6),y:p.y-20,t:.6,s:'-'+v,c:'#ff9a6b'});if(p.hp<=0)playerDown();return}
-  if(t.hp<=0)return;t.hp-=v;G.texts.push({x:t.x+rnd(-6,6),y:t.y-t.r-4,t:.6,s:String(v),c:'#ffb36b'});if(t.hp<=0)kill(t)}
+  if(t.hp<=0||t.binv>0)return;t.hp-=v;bossClamp(t);G.texts.push({x:t.x+rnd(-6,6),y:t.y-t.r-4,t:.6,s:String(v),c:'#ffb36b'});if(t.hp<=0)kill(t)}
 function fxIcons(t){const F=t.fxs;let s='';for(const k in DOT)if(F[k]>0)s+=DOT[k].e;if(F.cold>0)s+='❄️';if(F.freeze>0)s+='🧊';if(F.stun>0)s+='💫';if(F.slow>0)s+='🐌';return s}
 function fxParts(t){const F=t.fxs,r=t.r||12;
   if((F.burn>0||t.fxk==='burn')&&Math.random()<.18)G.parts.push({x:t.x+rnd(-r,r)*.6,y:t.y-rnd(0,r),vx:0,vy:-45,t:.45,c:Math.random()<.5?'#ff9a3d':'#ffd23a',sz:2.5});
   if(F.poison>0&&Math.random()<.12)G.parts.push({x:t.x+rnd(-r,r)*.6,y:t.y-rnd(0,r),vx:0,vy:-25,t:.5,c:'#7be35b',sz:3});
   if(F.bleed>0&&Math.random()<.12)G.parts.push({x:t.x+rnd(-r,r)*.5,y:t.y,vx:0,vy:40,t:.4,c:'#d61f35',sz:2.5});
   if(t.fxk==='cold'&&Math.random()<.06)G.parts.push({x:t.x+rnd(-r,r),y:t.y-rnd(0,r),vx:0,vy:-15,t:.6,c:'#dff4ff',sz:2})}
+function bossClamp(e){if(!e.boss||!e.phases)return;const P=e.phases[e.phase+1];if(P&&e.hp<e.max*P.at)e.hp=e.max*P.at}
 function hitEnemy(e,dmg,a,kb=140,el){
-  if(e.hp<=0||e.spawn>0)return;const p=G.p,crit=Math.random()<p.crit;if(crit)dmg*=p.critM;if(has('rage')&&p.hp<p.max*.4)dmg*=1.4;dmg=Math.round(dmg*(.9+Math.random()*.2));
-  e.flash=.1;snd(crit?'crit':'hit');if(crit&&has('critheal'))heal(3);(G.vfx||(G.vfx=[])).push({x:e.x,y:e.y,r:crit?34:18,t:crit?.3:.18,m:crit?.3:.18,c:crit?'#ffc23d':'#ffffff',w:crit?4:2.5});const f=(e.boss||e.elite)?.15:1;e.kx+=Math.cos(a)*kb*f;e.ky+=Math.sin(a)*kb*f;
+  if(e.hp<=0||e.spawn>0)return;if(e.binv>0){if(!(e.binvT>G.time)){e.binvT=G.time+.4;G.texts.push({x:e.x,y:e.y-e.r-10,t:.6,s:'Неуязвим',c:'#cfd8ff'})}return}const p=G.p,crit=Math.random()<p.crit;if(crit)dmg*=p.critM;if(has('rage')&&p.hp<p.max*.4)dmg*=1.4;dmg=Math.round(dmg*(.9+Math.random()*.2));
+  e.flash=.1;snd(crit?'crit':'hit');if(crit&&has('critheal'))heal(3);(G.vfx||(G.vfx=[])).push({x:e.x,y:e.y,r:crit?34:18,t:crit?.3:.18,m:crit?.3:.18,c:crit?'#ffc23d':'#ffffff',w:crit?4:2.5});const f=e.armor>0?0:e.boss?.04:e.elite?.12:Math.min(1,Math.pow(12/e.r,1.5))*(e.tough?.45:1);e.kx+=Math.cos(a)*kb*f;e.ky+=Math.sin(a)*kb*f;
   if(e.armor>0){const ad=Math.max(1,Math.round(dmg*.6*(p.armorM||1)));e.armor-=ad;G.texts.push({x:e.x+rnd(-6,6),y:e.y-e.r-4,t:.7,s:String(ad),c:'#9fb4c8'});burst(e.x,e.y,'#cfe0ee',4);
     if(e.armor<=0){e.armor=0;G.texts.push({x:e.x,y:e.y-e.r-18,t:1.2,s:'Броня сбита!',c:'#ffc23d',big:1});burst(e.x,e.y,'#cfe0ee',16)}}
-  else{e.hp-=dmg;G.texts.push({x:e.x+rnd(-6,6),y:e.y-e.r-4,t:.8,s:String(dmg),c:crit?'#ffc23d':'#fff',big:crit});burst(e.x,e.y,crit?'#ffc23d':bloodCol(e),crit?8:4)}
+  else{e.hp-=dmg;bossClamp(e);G.texts.push({x:e.x+rnd(-6,6),y:e.y-e.r-4,t:.8,s:String(dmg),c:crit?'#ffc23d':'#fff',big:crit});burst(e.x,e.y,crit?'#ffc23d':bloodCol(e),crit?8:4)}
   const d=p.dmg;
   if(p.cls==='thief'||has('venom'))applyFx(e,'poison',p.cls==='thief'?(p.psnN||1):1,d*.3*(p.psnM||1));
   if(el==='fire'||has('flame')||has('cerbfang'))applyFx(e,'burn',1,d*.35*(p.burnM||1));
@@ -661,15 +665,15 @@ function attack(){
     for(const e of G.en.slice()){const d=Math.hypot(e.x-p.x,e.y-p.y)-e.r,ea=Math.atan2(e.y-p.y,e.x-p.x),da=Math.abs(((ea-a)%6.283+9.425)%6.283-3.1416);if(d<range&&da<arc){hitEnemy(e,p.dmg,ea,220);hits++;for(let i=0;i<6;i++){const sa=ea+rnd(-8,8)/10,sv=160+Math.random()*220;G.parts.push({x:e.x-Math.cos(ea)*e.r*.6,y:e.y-Math.sin(ea)*e.r*.6,vx:Math.cos(sa)*sv,vy:Math.sin(sa)*sv,t:.22,c:i%2?'#fff6c8':'#ffc23d',sz:2,ln:1})}}}
     if(p.holy){p.swN=(p.swN||0)+1;if(p.swN%(p.holyN||3)===0)shoot(p.x,p.y,a,380,10,p.dmg*p.holy,'p','#ffe9a0',3,'holy')}
     if(hits){G.stop=.035;G.shake=Math.max(G.shake,.08);haptic('light')}}
-  else{const n=1+p.multi,el=p.cls==='sorc'?ELEM[p.el]:null;for(let i=0;i<n;i++)shoot(p.x+Math.cos(a)*10,p.y+Math.sin(a)*10,a+(i-(n-1)/2)*.14,c.ps*(p.rangeM||1),c.pr,p.dmg,'p',el?el.c:c.pc,p.pierce,p.cls,el?{el:el.k}:null)}
+  else{const n=1+p.multi,el=p.cls==='sorc'?ELEM[p.el]:null,st=Math.min(.14,.7/n),md=p.dmg*(1+.65*(n-1))/n;for(let i=0;i<n;i++)shoot(p.x+Math.cos(a)*10,p.y+Math.sin(a)*10,a+(i-Math.floor((n-1)/2))*st,c.ps*(p.rangeM||1),c.pr,md,'p',el?el.c:c.pc,p.pierce,p.cls,el?{el:el.k}:null)}
   return true}
 function skill(){const p=G.p,c=CLASSES[p.cls];if(p.skT>0)return;p.skT=c.cd*p.cdm;castSkill(false);if(has('echo'))p.echoT=.6}
 function castSkill(echo){
   const p=G.p,c=CLASSES[p.cls],U=p.ultM||1;haptic('heavy');snd('skill');
   if(p.cls==='paladin'){if(echo||p.shield>0){shieldBash();return}p.shield=3+(p.shX||0);toast('Щит веры!')}
   if(p.cls==='sorc'){const el=ELEM[p.el];const nn=14+(p.novaN||0);for(let i=0;i<nn;i++)shoot(p.x,p.y,i/nn*6.283,c.ps,9,p.dmg*1.3*U,'p',el.c,1+p.pierce,'sorc',{el:el.k});p.el=(p.el+1)%3;$('skE').textContent=ELEM[p.el].e;toast('Следующая стихия: '+ELEM[p.el].e+' '+ELEM[p.el].n)}
-  if(p.cls==='thief'){p.dashing=.18;p.dashHit=new Set();p.inv=.3;const a=p.aim,nn=7+(p.fanN||0);for(let i=0;i<nn;i++)shoot(p.x,p.y,a+(i-(nn-1)/2)*.13,c.ps,5,p.dmg*1.5*U,'p',c.pc,1+p.pierce,'thief',{psn:2})}
-  if(p.cls==='archer'){const a=p.aim,nn=7+(p.volN||0);for(let i=0;i<nn;i++)shoot(p.x,p.y,a+(i-(nn-1)/2)*.09,c.ps,4,p.dmg*1.3*U,'p',c.pc,3+p.pierce,'archer')}}
+  if(p.cls==='thief'){p.dashing=.18;p.dashHit=new Set();p.inv=.3;const a=p.aim,nn=7+(p.fanN||0);for(let i=0;i<nn;i++)shoot(p.x,p.y,a+(i-Math.floor((nn-1)/2))*Math.min(.13,1.2/nn),c.ps,5,p.dmg*1.5*U,'p',c.pc,1+p.pierce,'thief',{psn:2})}
+  if(p.cls==='archer'){const a=p.aim,nn=7+(p.volN||0);for(let i=0;i<nn;i++)shoot(p.x,p.y,a+(i-Math.floor((nn-1)/2))*Math.min(.09,1/nn),c.ps,4,p.dmg*1.3*U,'p',c.pc,3+p.pierce,'archer')}}
 function shieldBash(){const p=G.p;p.bash=.35;G.shake=.2;burst(p.x,p.y,'#ffd36b',20);if(p.bashHeal)heal(p.max*.15);for(const e of G.en.slice()){if(Math.hypot(e.x-p.x,e.y-p.y)-e.r<90*(p.bashR||1)){applyFx(e,'stun',1.2);hitEnemy(e,p.dmg*1.6*(p.bashM||1)*(p.ultM||1),Math.atan2(e.y-p.y,e.x-p.x),360)}}}
 function dash(){const p=G.p;if(p.dashC<=0)return;p.dashC--;if(p.dashT<=0)p.dashT=p.dashCd;p.dashing=.16;p.dashHit=new Set();if(has('phase'))p.inv=Math.max(p.inv,.9);burst(p.x,p.y,'#9ad',8);haptic();snd('dash')}
 
@@ -694,6 +698,11 @@ function bossAct(e,a,d){
   if(pat==='slimerain'){for(let i=0;i<5;i++){const s=i===0?{x:G.p.x,y:G.p.y}:{x:G.p.x+rnd(-160,160),y:G.p.y+rnd(-120,120)};if(i&&blocked(s.x,s.y,10))continue;G.warn.push({x:s.x,y:s.y,r:38,t:1+i*.15,m:1+i*.15,dmg:e.dmg,fx:e.fxk,haz:'slime',c:'#7be35b'})}}
   if(pat==='beam'||pat==='beam2'){const n=pat==='beam2'?(rage&&P.fast?4:3):1,dir=Math.random()<.5?1:-1;e.bm={a:a-dir*(n===1?1:.4),w:dir*(n===1?.95:.7),n,t:2.8,warm:.8};e.t=3.4;snd('roar')}
   if(pat==='teleport'){burst(e.x,e.y,e.col,24);const s=freeSpot(170);e.x=s.x;e.y=s.y;burst(e.x,e.y,e.col,24);e.flash=.2;e.st=0;const n=rage?16:12;for(let i=0;i<n;i++)shoot(e.x,e.y,i/n*6.283,150,7,e.dmg,'e','#c77dff',0,null,{fx:e.fxk});e.t=rage?.9:1.3}
+  if(pat==='shotgun'){for(let i=0;i<13;i++)shoot(e.x,e.y,a+rnd(-45,45)/100,150+Math.random()*150,7,e.dmg,'e','#ff4d7a',0,null,{fx:e.fxk});G.shake=.15}
+  if(pat==='pulse'){e.pul=rage?4:3;e.pulT=0}
+  if(pat==='cross'){e.crs=2.2;e.crT=0;e.ca=Math.random()*1.57}
+  if(pat==='chain3'){e.st=1;e.t=.5;e.ca=a;e.chN=2}
+  if(pat==='cage'){const R0=120;for(let i=0;i<8;i++){const aa=i/8*6.283;G.warn.push({x:G.p.x+Math.cos(aa)*R0,y:G.p.y+Math.sin(aa)*R0*.8,r:50,t:1.2,m:1.2,dmg:e.dmg*1.2,fx:e.fxk,c:'#ff4d7a'})}G.warn.push({x:G.p.x,y:G.p.y,r:58,t:2.2,m:2.2,dmg:e.dmg*1.5,fx:e.fxk,c:'#ff4d7a'})}
   if(pat==='bonewall'){const n=30,g=Math.floor(Math.random()*n);for(let i=0;i<n;i++){if(Math.abs(i-g)<3||Math.abs(i-g)>n-3)continue;shoot(e.x,e.y,i/n*6.283,rage?140:115,6,e.dmg,'e','#e8e0ff',0,'bone',{fx:e.fxk,life:4})}}}
 function bossBeams(e,dt){const b=e.bm;if(!b)return;b.t-=dt;if(b.t<=0){e.bm=null;return}if(b.warm>0){b.warm-=dt;return}b.a+=b.w*dt;const p=G.p;
   for(let i=0;i<b.n;i++){const ang=b.a+i/b.n*6.283,ux=Math.cos(ang),uy=Math.sin(ang),dx=p.x-e.x,dy=p.y-e.y,pr=dx*ux+dy*uy;if(pr<e.r||pr>beamLen(e,ang))continue;if(Math.abs(dx*uy-dy*ux)<12+p.r)hurt(e.dmg*1.1,e.fxk,e.dmg)}}
@@ -737,8 +746,8 @@ function update(dt){
     e.flash-=dt;if(e.spawn>0){e.spawn-=dt;continue}
     const sm=tickFx(e,dt);if(e.hp<=0||e.dead)continue;fxParts(e);
     const dx=p.x-e.x,dy=p.y-e.y,d=Math.hypot(dx,dy)||1,a=Math.atan2(dy,dx);e.lx=dx/d;e.ly=dy/d;
-    e.t-=dt;e.thornT-=dt;e.orbT-=dt;e.dodgeT-=dt;let mx=0,my=0;
-    if(e.boss&&e.phases){const nx=e.phase+1,P=e.phases[nx];if(P&&e.hp/e.max<=P.at){e.phase=nx;e.pats=P.pats;e.pi=0;e.spd*=1.15;e.st=0;e.t=1.2;e.vol=0;e.spi=0;
+    if(e.binv>0)e.binv-=dt;e.t-=dt;e.thornT-=dt;e.orbT-=dt;e.dodgeT-=dt;let mx=0,my=0;
+    if(e.boss&&e.phases){const nx=e.phase+1,P=e.phases[nx];if(P&&e.hp/e.max<=P.at){e.phase=nx;e.pats=P.pats;e.pi=0;e.spd*=1.12;e.st=0;e.t=2.2;e.vol=0;e.spi=0;e.bm=null;e.binv=2.2;e.fxs={};e.pul=0;e.crs=0;e.chN=0;
       banner(`${e.n}: фаза ${nx+1}!`);snd('roar');G.shake=.5;burst(e.x,e.y,'#ff4d5e',30);G.rings.push({x:e.x,y:e.y,r:e.r,v:320,max:300,stun:.4,hit:false})}}
     if(sm>0){
     if(e.ai==='chase'){mx=dx/d;my=dy/d;
@@ -770,12 +779,14 @@ function update(dt){
       else{mx=-Math.cos(e.ca)*2.6;my=-Math.sin(e.ca)*2.6;if(e.t<=0){e.st=0;e.t=.15;if(e.lv>=1)shoot(e.x,e.y,a,230,7,e.dmg,'e','#ff7a1a',0,'fire',{fx:'burn'})}}}
     else if(e.ai==='boss'){
       if(e.st===1){if(e.t<=0){e.st=2;e.t=.6}}
-      else if(e.st===2){mx=Math.cos(e.ca)*4.5;my=Math.sin(e.ca)*4.5;if(e.t<=0){e.st=0;e.t=.8}}
+      else if(e.st===2){mx=Math.cos(e.ca)*4.5;my=Math.sin(e.ca)*4.5;if(e.t<=0){if(e.chN>0){e.chN--;e.st=1;e.t=.3;e.ca=a}else{e.st=0;e.t=.8}}}
       else if(e.st===3){if(e.t<=0){const ang=Math.abs(((a-e.ca)%6.283+9.425)%6.283-3.1416);if(d<e.r+120&&ang<1&&hurt(e.dmg*1.5,e.fxk,e.dmg))applyFx(p,'stun',.5);
         e.st=0;e.t=.9;G.shake=.3;burst(e.x+Math.cos(e.ca)*80,e.y+Math.sin(e.ca)*80,'#cfe9ff',18)}}
       else if(e.bm){bossBeams(e,dt)}
       else{mx=dx/d*.7;my=dy/d*.7;if(e.t<=0)bossAct(e,a,d)}
       if(e.vol>0){e.volT-=dt;if(e.volT<=0){e.volT=.28;e.vol--;for(let i=-2;i<=2;i++)shoot(e.x,e.y,a+i*.2,210,6,e.dmg,'e','#ff4d7a',0,null,{fx:e.fxk})}}
+      if(e.pul>0){e.pulT-=dt;if(e.pulT<=0){e.pulT=.38;e.pul--;const n=18,o=e.pul*.17;for(let i=0;i<n;i++)shoot(e.x,e.y,i/n*6.283+o,150,6,e.dmg,'e','#ffb36b',0,null,{fx:e.fxk})}}
+      if(e.crs>0){e.crs-=dt;e.crT-=dt;e.ca+=dt*.9;if(e.crT<=0){e.crT=.11;for(let k=0;k<4;k++)shoot(e.x,e.y,e.ca+k*1.5708,190,6,e.dmg,'e','#ff6bd0',0,null,{fx:e.fxk})}}
       if(e.spi>0){e.spi-=dt;e.spT-=dt;if(e.spT<=0){e.spT=.07;e.spa+=.38;shoot(e.x,e.y,e.spa,165,6,e.dmg,'e','#c77dff');shoot(e.x,e.y,e.spa+3.14,165,6,e.dmg,'e','#c77dff')}}}
     if(e.elite){e.et=(e.et??2.5)-dt;if(e.et<=0){e.et=2.6;for(let i=0;i<10;i++)shoot(e.x,e.y,i/10*6.283+G.time,160,6,e.dmg*.8,'e','#ffc23d',0,null,{fx:e.fxk})}}
     }
@@ -803,8 +814,8 @@ function update(dt){
   // предметы
   for(const it of G.items.slice()){
     it.t+=dt;const d=Math.hypot(it.x-p.x,it.y-p.y);
-    if(it.t>.35&&d<(has('magnet')?280:110)){const s=Math.min(1,dt*9);it.x+=(p.x-it.x)*s;it.y+=(p.y-it.y)*s}
-    if(it.t>.35&&d<p.r+10){G.items.splice(G.items.indexOf(it),1);
+    if(it.vac&&it.t>.2){const s=Math.min(1,dt*7);it.x+=(p.x-it.x)*s;it.y+=(p.y-it.y)*s}else if(it.t>.35&&d<(has('magnet')?280:110)){const s=Math.min(1,dt*9);it.x+=(p.x-it.x)*s;it.y+=(p.y-it.y)*s}
+    if((it.t>.35||it.vac)&&d<p.r+10){G.items.splice(G.items.indexOf(it),1);
       if(it.k==='cookie'){snd('coin');G.cookies+=Math.max(1,Math.round(G.d.rew));if(has('meat'))p.hp=Math.min(p.max,p.hp+1)}
       if(it.k==='xp'){G.xp+=it.v;snd('xp');while(G.xp>=xpNeed()){G.xp-=xpNeed();G.lvl++;snd('lvl');G.picks.push({t:`Уровень ${G.lvl}!`,s:'Выбери улучшение'});haptic('heavy')}}
       if(it.k==='heart'){heal(15);snd('heal')}}}
@@ -996,6 +1007,7 @@ function drawMob(e){
   ctx.save();ctx.translate(e.x,e.y);
   ctx.fillStyle='rgba(0,0,0,.38)';ctx.beginPath();ctx.ellipse(0,e.r*.85,e.r*1.05,e.r*.36,0,0,7);ctx.fill();
   if(e.spawn>0){const k=1-e.spawn/(e.boss?1:.7);ctx.strokeStyle=`rgba(255,60,100,${.8-k*.5})`;ctx.lineWidth=3;ctx.beginPath();ctx.ellipse(0,e.r*.5,e.r*(1.8-k),e.r*(1.8-k)*.45,0,0,7);ctx.stroke();ctx.globalAlpha=clamp(k,0,1)}
+  if(e.binv>0){ctx.fillStyle=`rgba(180,200,255,${.12+Math.sin(t*12)*.05})`;ctx.strokeStyle='rgba(200,220,255,.8)';ctx.lineWidth=2.5;ctx.beginPath();ctx.arc(0,-e.r*.3,e.r*1.5,0,7);ctx.fill();ctx.stroke()}
   if(e.boss||e.elite){ctx.strokeStyle=`rgba(255,194,61,${.35+Math.sin(t*5)*.2})`;ctx.lineWidth=3;ctx.beginPath();ctx.ellipse(0,e.r*.6,e.r*1.25,e.r*.5,0,0,7);ctx.stroke()}
   else if(e.tough){ctx.strokeStyle=`rgba(190,90,255,${.45+Math.sin(t*6)*.2})`;ctx.lineWidth=2.5;ctx.beginPath();ctx.ellipse(0,e.r*.6,e.r*1.2,e.r*.48,0,0,7);ctx.stroke()}
   if(e.elem){ctx.fillStyle=rgba(ELC[e.elem],.16+.08*Math.sin(t*6));ctx.beginPath();ctx.ellipse(0,0,e.r*1.35,e.r*1.35,0,0,7);ctx.fill()}
