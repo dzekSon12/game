@@ -175,7 +175,7 @@ const CLASSES={
   paladin:{n:'Паладин Целест',e:'🛡️',col:'#b8902a',hp:180,spd:145,dmg:18,rate:.44,range:58,kind:'melee',block:.15,sk:'Щит веры',ske:'🛡️',skd:'3 с щита: урон −80%, снаряды разбиваются, в конце удар щитом с оглушением',cd:7,d:'Меч и щит, 15% шанс заблокировать удар'},
   sorc:{n:'Волшебница',e:'🔮',col:'#7a4fd6',hp:118,spd:150,dmg:17,rate:.48,range:300,kind:'shot',ps:360,pr:7,sk:'Стихийная нова',ske:'🔥',skd:'Нова текущей стихией, затем смена: огонь → лёд → молния',cd:5.5,d:'Огонь поджигает, лёд замораживает, молния бьёт цепью'},
   archer:{n:'Лучник',e:'🏹',col:'#3f8a4a',hp:135,spd:160,dmg:13.5,rate:.42,range:300,kind:'shot',ps:620,pr:4,pc:'#f4e3b5',pierce:0,crit:.08,sk:'Залп',ske:'🎯',skd:'7 стрел веером, каждая пробивает 3 врагов',cd:4.5,d:'Дальние стрелы пробивают врагов, +15% крита по слабым местам'},
-  thief:{n:'Грабитель',e:'🗡️',col:'#3a3f55',hp:82,spd:180,dmg:7.3,rate:.22,range:250,kind:'shot',ps:540,pr:4,pc:'#cfe8c0',sk:'Ядовитый веер',ske:'🌪️',skd:'Рывок и веер из 7 кинжалов с двойным ядом',cd:4,d:'Отравленные кинжалы, яд копится на враге'},
+  thief:{n:'Грабитель',e:'🗡️',col:'#3a3f55',hp:90,spd:180,dmg:7.3,rate:.22,range:250,kind:'shot',ps:540,pr:4,pc:'#cfe8c0',sk:'Ядовитый веер',ske:'🌪️',skd:'Рывок и веер из 7 кинжалов с двойным ядом',cd:4,d:'Отравленные кинжалы, яд копится на враге'},
 };
 const ELEM=[{k:'fire',e:'🔥',n:'Огонь',c:'#ff8a3d'},{k:'ice',e:'❄️',n:'Лёд',c:'#8fd8ff'},{k:'bolt',e:'⚡',n:'Молния',c:'#fff36b'}];
 const MOBS={
@@ -360,7 +360,7 @@ function lvlInfo(xp){let l=1,n=60;while(xp>=n){xp-=n;l++;n=Math.floor(n*1.35)}re
 const metaCost=k=>Math.round(40*Math.pow(1.45,S.meta[k]));
 // ---------- прокачка классов и экипировка ----------
 const TAL={
-  common:[{k:'hp',e:'❤️',n:'Здоровье',d:'+8 HP'},{k:'dmg',e:'🗡️',n:'Сила',d:'+4% урона'},{k:'spd',e:'👟',n:'Ловкость',d:'+3% скорости бега'},{k:'crit',e:'🎯',n:'Удача',d:'+2% крита'}],
+  common:[{k:'hp',e:'❤️',n:'Здоровье',d:'+8 HP'},{k:'dmg',e:'🗡️',n:'Сила',d:'+3% урона'},{k:'spd',e:'👟',n:'Ловкость',d:'+3% скорости бега'},{k:'crit',e:'🎯',n:'Удача',d:'+2% крита'}],
   paladin:[{k:'block',e:'🧱',n:'Стойкость',d:'+2% шанс блока'},{k:'shield',e:'🛡️',n:'Вера',d:'«Щит веры» +0.3 с'}],
   sorc:[{k:'elem',e:'🔥',n:'Стихии',d:'+8% урона горения'},{k:'cd',e:'⏳',n:'Мудрость',d:'−4% перезарядка умения'}],
   archer:[{k:'cd',e:'⏳',n:'Выдержка',d:'−4% перезарядка умения'},{k:'critM',e:'💥',n:'Точность',d:'+10% урона крита'}],
@@ -391,7 +391,7 @@ function itemPow(it){let v=0;for(const k in it.st)v+=it.st[k]/ST[k].b;return v}
 function eqOf(cls){return S.eq[cls]||(S.eq[cls]={})}
 function eqStats(cls){const o={};for(const sl of SL){const u=eqOf(cls)[sl.k],it=u&&S.inv.find(i=>i.u===u);if(it)for(const k in it.st)o[k]=(o[k]||0)+it.st[k]}return o}
 function heroStats(cls){const c=CLASSES[cls],cl=S.cl[cls],L=lvlInfo(cl.xp).l-1,t=cl.tal,q=eqStats(cls);
-  return{max:Math.round(c.hp+L*4+(t.hp||0)*8+(q.hp||0)),dmg:c.dmg*(1+L*.015+(t.dmg||0)*.04+(q.dmg||0)/100),spd:c.spd*(1+(t.spd||0)*.03+(q.spd||0)/100),rate:c.rate/(1+(q.rate||0)/100),
+  return{max:Math.round(c.hp+L*4+(t.hp||0)*8+(q.hp||0)),dmg:c.dmg*(1+L*.01+(t.dmg||0)*.03+(q.dmg||0)/100),spd:c.spd*(1+(t.spd||0)*.03+(q.spd||0)/100),rate:c.rate/(1+(q.rate||0)/100),
     crit:.05+(c.crit||0)+(t.crit||0)*.02+(q.crit||0)/100,dr:(q.dr||0)/100,regen:q.regen||0,block:(c.block||0)+(t.block||0)*.02,shX:(t.shield||0)*.3,burnM:1+(t.elem||0)*.08,
     cdm:1-(t.cd||0)*.04,critM:2+(t.critM||0)*.1,psnM:1+(t.psn||0)*.08,evade:(t.evade||0)*.015,L:L+1}}
 if(!S.cl){S.cl={};for(const k in CLASSES)S.cl[k]={xp:S.xp||0,tal:{hp:S.meta.hp||0,dmg:S.meta.dmg||0,spd:S.meta.spd||0,crit:S.meta.crit||0}}}
@@ -573,21 +573,24 @@ const SHOP=[
   {k:'clock',e:'⏳',n:'Песочные часы',d:'Умение перезаряжается на 10% быстрее',p0:32},
   {k:'tmap',e:'🗺️',n:'Карта сокровищ',d:'+30% монет с монстров',p0:18},
   {k:'tome',e:'📘',n:'Книга опыта',d:'Сразу даёт новый уровень и улучшение',p0:46},
-  {k:'chest',e:'🎁',n:'Тайный сундук',d:'Случайный артефакт',p0:72}];
+  {k:'chest',e:'🎁',n:'Тайный сундук',d:'Случайный артефакт',p0:72},
+  {k:'feast',e:'🍖',n:'Пир героя',d:'Полное лечение, +30 к макс. здоровью и щит на 40 урона',p0:150},
+  {k:'relic',e:'💎',n:'Древняя реликвия',d:'+20% урона и +10% скорости атаки до конца забега',p0:190}];
 // цена: растёт с этажом и сложностью, а каждая повторная покупка того же товара в забеге дороже на 40%
-const SHOP_DM=[.9,1,1.12,1.25];
+const SHOP_DM=[.9,1,1.4,1.85];
 function shopPrice(g){const f=G.floor,nb=(G.bought&&G.bought[g.k])||0;return Math.round(g.p0*1.8*(1+.4*(f-1))*SHOP_DM[G.di||0]*(1+.4*nb))}
 function shopApply(pd){const p=G.p;G.bought=G.bought||{};G.bought[pd.k]=(G.bought[pd.k]||0)+1;
   if(pd.k==='potion')heal(p.max*.5);if(pd.k==='bigpot'){heal(p.max);p.fxs={}}if(pd.k==='maxhp'){p.max+=15;heal(15)}if(pd.k==='scroll')G.picks.push({t:'Свиток улучшения',s:'Выбери улучшение'});
   if(pd.k==='whet')addDmg(p,.1);if(pd.k==='oil')addAsp(p,.08);if(pd.k==='lens')p.crit+=.05;if(pd.k==='boots')p.spd*=1.08;if(pd.k==='tonic')p.regen=(p.regen||0)+.5;
   if(pd.k==='charm'){p.barMax=(p.barMax||0)+20;p.bar=p.barMax}if(pd.k==='resist')p.res.all=(p.res.all||0)+.15;if(pd.k==='clock')p.cdm*=.9;if(pd.k==='tmap')p.ckM=(p.ckM||1)+.3;
+  if(pd.k==='feast'){p.max+=30;heal(p.max);p.barMax=(p.barMax||0)+40;p.bar=p.barMax}if(pd.k==='relic'){addDmg(p,.2);addAsp(p,.1)}
   if(pd.k==='tome'){G.lvl++;G.picks.push({t:`Уровень ${G.lvl}!`,s:'Книга опыта'})}
   if(pd.k==='chest'){const av=ARTIFACTS.filter(a=>!a.boss&&!p.arts.includes(a.id));if(av.length){const A=pick(av);p.arts.push(A.id);A.f(p);banner(`${A.e} ${A.n}`);toast(A.d)}else heal(p.max)}
   for(const q of R.ped)if(q.price&&!q.done){const g=SHOP.find(x=>x.k===q.k);if(g)q.price=shopPrice(g)}}
 function addDmg(p,x){p.dmg+=(p.dmgB||p.dmg)*x}
 function addAsp(p,x){p.asp=(p.asp||0)+x;p.rate=(p.rateB||p.rate)/(1+p.asp)}
 function runPow(){let n=0;for(const k in (G.upc||{}))n+=G.upc[k];return n+(G.p?G.p.arts.length*1.5:0)}
-function scaleM(){const f=(G.floor-1)*(G.d.fs||1),w=runPow(),ramp=Math.min(1,.45+.3*(G.floor-1)),lv=G.dif.lv,X=Math.max(0,(G.metaD||1)/[1,1.3,1.55,1.8][lv]-1),dh=(1+(G.d.hp-1)*ramp)*(1+[0,.3,.85,.85][lv]*X),dd=(1+(G.d.dmg-1)*ramp)*(1+[0,.2,.55,.55][lv]*X);return{hp:dh*(.85+.4*f)*(1+.05*w)*(G.p&&has('cursed')?1.15:1),dmg:dd*(.85+.16*f)*(1+.025*w),w}}
+function scaleM(){const f=(G.floor-1)*(G.d.fs||1),w=runPow(),ramp=Math.min(1,.45+.3*(G.floor-1)),lv=G.dif.lv,X=Math.max(0,(G.metaD||1)/[1,1.3,1.55,1.8][lv]-1),dh=(1+(G.d.hp-1)*ramp)*(1+[0,.3,1,1.5][lv]*X),dd=(1+(G.d.dmg-1)*ramp)*(1+[0,.2,.6,.85][lv]*X);return{hp:dh*(.85+.4*f)*(1+.05*w)*(G.p&&has('cursed')?1.15:1),dmg:dd*(.85+.16*f)*(1+.025*w),w}}
 function mobPool(){return G.d.mobs.slice(0,Math.min(G.d.mobs.length,2+G.floor))}
 function freeSpot(minD){for(let i=0;i<300;i++){const x=rnd(1,R.w-2),y=rnd(1,R.h-2);if(R.t[y*R.w+x]!==1)continue;const px=x*T+T/2,py=y*T+T/2;if(Math.hypot(px-G.p.x,py-G.p.y)>minD)return{x:px,y:py}}return{x:R.cx,y:T*2}}
 function spawnWave(type){
@@ -606,12 +609,13 @@ function spawnBoss(){
   else{const k=pick(mobPool()),m=MOBS[k];b={skin:k,n:'Страж этажа: '+m.n,draw:m.draw||k,col:m.col,tint:m.tint,hp:620*M.hp*[.6,.85,1,1.1][G.dif.lv],dmg:m.dmg*M.dmg*1.2,spd:m.spd*.7,r:30,fx:m.fx,
     phases:[{pats:['radial','fan','charge',pick(['shotgun','pulse'])]},{at:.6,pats:['radial','fan','summon','chain3','spiral',pick(['teleport','bonewall','meteor','slimerain'])]},{at:.25,pats:['pulse','cross','chain3','shotgun',pick(['cage','meteor','bonewall'])],fast:1}].slice(0,G.dif.lv>=1?3:2)}}
   {const lv=G.dif.lv,p=G.p;
-   if(G.bdps){const Tt=last?[30,40,65,80][lv]:[11,13,19,23][lv],grow=1+.04*Math.max(0,M.w-(G.bdW||0));b.hp=Math.max(b.hp,G.bdps*grow*Tt)}
+   if(G.bdps){const Tt=last?[30,40,65,80][lv]:[11,13,19,23][lv],grow=1+.08*Math.max(0,M.w-(G.bdW||0));b.hp=Math.max(b.hp,G.bdps*grow*Tt)}
+   b.Tt=last&&lv>=1?[30,40,65,80][lv]:0;
    b.dmg=Math.max(b.dmg,p.max*(last?[.045,.06,.1,.13]:[.03,.045,.075,.095])[lv]);
    const add=[[lv>=2?'homing':null],['wall',lv>=1?'lines':null],[lv>=1?'homing':null]];
    b.phases=b.phases.map((P,i)=>{const Q={...P,pats:P.pats.concat((add[i]||[]).filter(Boolean))};if(i===2&&Q.at)Q.at=last?.3:Math.min(Q.at,.2);return Q});}
   G.bd=0;G.bdRaw=0;G.btm=0;
-  const e={kind:'boss',skin:last?G.bossK:b.skin,bk:last?G.bossK:null,draw:b.draw,n:b.n,col:b.col,tint:b.tint,x:R.cx,y:T*4,r:b.r,hp:b.hp,max:b.hp,dmg:b.dmg,spd:b.spd,ai:'boss',phases:b.phases,phase:0,pats:b.phases[0].pats,pi:0,xp:30,boss:true,
+  const e={kind:'boss',skin:last?G.bossK:b.skin,bk:last?G.bossK:null,draw:b.draw,n:b.n,col:b.col,tint:b.tint,x:R.cx,y:T*4,r:b.r,hp:b.hp,max:b.hp,dmg:b.dmg,spd:b.spd,ai:'boss',Tt:b.Tt||0,phases:b.phases,phase:0,pats:b.phases[0].pats,pi:0,xp:30,boss:true,
     crown:b.draw!=='cerberus'&&b.draw!=='giant',fxk:b.fx,armor:0,armorMax:0,t:1.5,kx:0,ky:0,flash:0,st:0,face:1,ph:0,spawn:1,lx:0,ly:1,thornT:0,orbT:0,dodgeT:0,fxs:{}};
   G.en.push(e);banner(b.n);snd('roar');musPlay('boss')}
 function setupCleared(node){
@@ -622,7 +626,7 @@ function setupCleared(node){
   else R.portals.push({x:R.cx,y:R.cy+(node.type==='start'?T*2:0),k:'map'});
   if(node.type==='artifact'&&!R.ped.length)addArt(R.cx,R.cy-T*2.5);
   if(node.type==='shop'&&!R.ped.length){const f=G.floor;
-    const goods=shuffle(SHOP.filter(g=>!(g.k==='chest'&&((G.bought&&G.bought.chest)||0)>=2))).slice(0,4);goods.forEach((g,i)=>R.ped.push({x:R.cx+(i-1.5)*T*2.3,y:R.cy-T*2.5,k:g.k,e:g.e,n:g.n,d:g.d,price:shopPrice(g)}))}
+    const goods=shuffle(SHOP.filter(g=>!(g.k==='chest'&&((G.bought&&G.bought.chest)||0)>=2)&&!(g.k==='relic'&&((G.bought&&G.bought.relic)||0)>=1))).slice(0,4);goods.forEach((g,i)=>R.ped.push({x:R.cx+(i-1.5)*T*2.3,y:R.cy-T*2.5,k:g.k,e:g.e,n:g.n,d:g.d,price:shopPrice(g)}))}
   if(R.portals.some(pt=>Math.hypot(G.p.x-pt.x,G.p.y-pt.y)<50))G.portalLock=true}
 function addArt(x,y,bk){
   const own=G.p.arts;let id=bk&&BOSS_ART[bk]&&!own.includes(BOSS_ART[bk])?BOSS_ART[bk]:null;
@@ -823,7 +827,7 @@ function update(dt){
       else if(e.ai==='leap'&&e.lv>=2&&d<260){for(let i=-1;i<=1;i++)shoot(e.x,e.y,a+i*.22,210,5,e.dmg*.5,'e','#7be35b',0,null,{fx:'poison'})}
       else if(e.ai==='erratic'&&e.lv>=2&&d<140){for(let i=0;i<6;i++)shoot(e.x,e.y,i/6*6.283+Math.random(),150,5,e.dmg*.6,'e','#ffd0d0',0,null,{fx:e.fxk,life:1.2})}
       else e.spT=1}}
-    if(e.boss&&e.phases){const nx=e.phase+1,P=e.phases[nx];if(P&&e.hp<=e.max*P.at+.01){e.phase=nx;e.pats=P.pats;e.pi=0;e.spd*=1.12;e.st=0;e.t=2.2;e.vol=0;e.spi=0;e.bm=null;e.binv=2.2;e.fxs={};e.pul=0;e.crs=0;e.chN=0;
+    if(e.boss&&e.phases){e.ft=(e.ft||0)+(e.binv>0?0:dt);const nx=e.phase+1,P=e.phases[nx];if(P&&e.hp<=e.max*P.at+.01){if(e.Tt){const ex=e.Tt*(1-P.at);if(e.ft<.55*ex){const k=Math.min(2,.8*ex/Math.max(1,e.ft));e.max*=k;e.hp*=k}}e.phase=nx;e.pats=P.pats;e.pi=0;e.spd*=1.12;e.st=0;e.t=2.2;e.vol=0;e.spi=0;e.bm=null;e.binv=2.2;e.fxs={};e.pul=0;e.crs=0;e.chN=0;
       banner(`${e.n}: фаза ${nx+1}!`);snd('roar');G.shake=.5;burst(e.x,e.y,'#ff4d5e',30);G.rings.push({x:e.x,y:e.y,r:e.r,v:320,max:300,stun:.4,hit:false})}}
     if(sm>0){
     if(e.ai==='chase'){mx=dx/d;my=dy/d;
@@ -1299,7 +1303,7 @@ function hub(){
   if(tab==='go'){
     const dg=DIFFS.map((d,i)=>{const lock=i>S.unlocked,b=S.best[i];
       return `<button class="dg ${S.dg===i?'on':''} ${lock?'lock':''}" ${lock?'':`onclick="S.dg=${i};save();hub()"`}><span class="e">${lock?'🔒':d.e}</span><span class="g"><b>${d.n}</b><span class="diff" style="background:${d.dc}">×${d.rew} награда</span><br>
-        <small>${d.floors} этажа · монстры: здоровье ×${d.hp}, урон ×${d.dmg}<br>${d.d}${b?` · ${b==='win'?'✅ пройдено':'рекорд: этаж '+b}`:''}${lock?' · пройди предыдущую':''}</small></span></button>`}).join('');
+        <small>${d.floors} этажа · монстры: здоровье ×${d.hp}, урон ×${d.dmg}<br>${d.d}${b?` · ${b==='win'?'✅ пройдено':'рекорд: этаж '+b}`:''}${lock?' · пройди предыдущую':''}<br><span style="color:${lvlInfo(S.cl[S.cls].xp).l>=[1,5,7,9][i]?'#7be08f':'#ff8080'}">Рекомендуется: герой ур. ${[1,5,7,9][i]}+${i?' и вещи тира '+(i-1)+'+':''}</span></small></span></button>`}).join('');
     body=`<h2>Герой</h2>${clsRow}<div class="clsdesc"><b>${C.e} ${C.n}</b><small>${C.d}</small><small>${C.ske} ${C.sk}: ${C.skd}</small></div>
       <h2>Сложность</h2><div class="sub" style="margin:-4px 0 8px;text-align:left">Миры и монстры на каждом этаже выпадают случайно</div>${dg}<button class="btn big" onclick="start()">⚔️ В подземелье</button>
       <div class="center" style="margin-top:10px"><button class="btn gray" style="padding:8px 14px" onclick="intro()">📜 История</button></div>
