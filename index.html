@@ -462,27 +462,34 @@ function rgba(hex,a){const n=parseInt(hex.slice(1),16);return`rgba(${n>>16},${(n
 // ===================== КАРТА ЭТАЖА (граф комнат) =====================
 const GN=7,FIGHT=['normal','elite','strong','altar'];
 function genFloor(n,floorNo){
+  // карта-созвездие: вход слева, босс справа, столбцы развилок между ними
   const map={},key=(x,y)=>x+','+y,list=[];
-  const add=(x,y)=>{const r={gx:x,gy:y,links:[],type:'normal',visited:false,cleared:false,room:null};map[key(x,y)]=r;list.push(r);return r};
-  const start=add(3,3);start.type='start';
-  const D=[[1,0],[-1,0],[0,1],[0,-1]];
-  for(let t=0;t<3000&&list.length<n;t++){
-    const a=Math.random()<.35?list[list.length-1-rnd(0,Math.min(2,list.length-1))]:pick(list),[dx,dy]=pick(D),x=a.gx+dx,y=a.gy+dy;
-    if(x<0||y<0||x>=GN||y>=GN||map[key(x,y)])continue;
-    if(D.filter(([i,j])=>map[key(x+i,y+j)]).length>1&&Math.random()<.7)continue;
-    const b=add(x,y);a.links.push(b);b.links.push(a)}
-  for(const a of list)for(const[dx,dy]of D){const b=map[key(a.gx+dx,a.gy+dy)];if(b&&!a.links.includes(b)&&Math.random()<.3&&a!==start&&b!==start){a.links.push(b);b.links.push(a)}}
-  const dist=new Map([[start,0]]),q=[start];while(q.length){const a=q.shift();for(const b of a.links)if(!dist.has(b)){dist.set(b,dist.get(a)+1);q.push(b)}}
-  const ends=list.filter(r=>r!==start&&r.links.length===1).sort((a,b)=>dist.get(b)-dist.get(a));
-  const far=list.filter(r=>r!==start).sort((a,b)=>dist.get(b)-dist.get(a));
-  const boss=ends[0]||far[0];boss.type='boss';
-  const free=()=>ends.find(r=>r.type==='normal')||far.find(r=>r.type==='normal'&&dist.get(r)>1);
-  const art=free();if(art)art.type='artifact';
-  if(floorNo>=1){const sh=free();if(sh&&Math.random()<.85)sh.type='shop'}
-  const elites=floorNo>=3?2:1;
-  for(let i=0;i<elites;i++){const c=shuffle(list.filter(r=>r.type==='normal'&&dist.get(r)>=2))[0];if(c)c.type='elite'}
-  for(let i=0;i<(floorNo>=3?2:1);i++){const c=shuffle(list.filter(r=>r.type==='normal'&&dist.get(r)>=1))[0];if(c)c.type='strong'}
-  {const c=shuffle(list.filter(r=>r.type==='normal'&&dist.get(r)>=1))[0];if(c)c.type='altar'}
+  const add=(x,y,c)=>{const r={gx:x,gy:y,col:c,links:[],type:'normal',visited:false,cleared:false,room:null};map[key(x,y)]=r;list.push(r);return r};
+  const link=(a,b)=>{if(a!==b&&!a.links.includes(b)){a.links.push(b);b.links.push(a)}};
+  const cols=n<=8?3:5,mid=Math.max(cols,n-2),cnt=Array(cols).fill(Math.floor(mid/cols));
+  const rem=mid-cnt.reduce((a,b)=>a+b,0);for(let k=0;k<rem;k++)cnt[Math.floor(Math.random()*cols)]++;
+  for(let c=0;c<cols;c++)cnt[c]=clamp(cnt[c],1,5);
+  const start=add(0,3,-1);start.type='start';
+  const xs=cols===5?[1,2,3,4,5]:[1,3,5],C=[];
+  for(let c=0;c<cols;c++){const k=cnt[c],rows=[];
+    for(let j=0;j<k;j++){let y=clamp(Math.round((j+.5)*GN/k-.5+(Math.random()-.5)*1.1),0,GN-1);while(rows.includes(y))y=(y+1)%GN;rows.push(y)}
+    rows.sort((a,b)=>a-b);C.push(rows.map(y=>add(xs[c],y,c)))}
+  const boss=add(6,3,cols);boss.type='boss';
+  for(const r of C[0])link(start,r);
+  for(const r of C[cols-1])link(r,boss);
+  for(let c=0;c<cols-1;c++){const A=C[c],B=C[c+1];let i=0,j=0;link(A[0],B[0]);
+    while(i<A.length-1||j<B.length-1){
+      if(i===A.length-1)j++;else if(j===B.length-1)i++;
+      else if(A[i+1].gy<B[j+1].gy||(A[i+1].gy===B[j+1].gy&&Math.random()<.5))i++;else j++;
+      link(A[i],B[j])}}
+  for(const col of C)for(let j=0;j<col.length-1;j++)if(Math.random()<.3)link(col[j],col[j+1]);
+  const midN=C.flat(),one=f=>shuffle(midN.filter(r=>r.type==='normal'&&f(r)))[0];
+  const set=(f,t)=>{const r=one(f);if(r)r.type=t};
+  set(r=>cols<4||(r.col>=1&&r.col<=cols-2),'artifact');
+  if(floorNo>=1&&Math.random()<.85)set(r=>r.col>=1,'shop');
+  for(let i=0;i<(floorNo>=3?2:1);i++)set(r=>r.col>=Math.floor(cols/2),'elite');
+  for(let i=0;i<(floorNo>=3?2:1);i++)set(()=>true,'strong');
+  set(()=>true,'altar');
   return{list,start,map}}
 
 // ===================== КОМНАТА =====================
@@ -574,7 +581,7 @@ function newRun(){
 const xpNeed=()=>12+G.lvl*11;
 function nextFloor(){
   G.floor++;G.bio=pickBiome();G.d=Object.assign({},BIOMES[G.bio],G.dif,{bn:BIOMES[G.bio].n,n:BIOMES[G.bio].n,e:BIOMES[G.bio].e});const last=G.floor===G.d.floors;
-  F=genFloor(Math.min(16,8+G.floor+G.di),G.floor);G.raidT=40;G.raidOff=0;
+  F=genFloor(Math.min(16,8+G.floor+G.di),G.floor);G.rMoves=0;G.raidOff=0;
   banner(`${G.d.e} ${G.d.bn}`+(last?` · логово босса`:` · этаж ${G.floor} из ${G.d.floors}`));
   enterRoom(F.start,true)}
 function enterRoom(node,first){
@@ -629,11 +636,22 @@ function runPow(){let n=0;for(const k in (G.upc||{}))n+=G.upc[k];return n+(G.p?G
 function scaleM(){const f=(G.floor-1)*(G.d.fs||1),w=runPow(),ramp=Math.min(1,.45+.3*(G.floor-1)),lv=G.dif.lv,X=Math.max(0,(G.metaD||1)/[1,1.3,1.55,1.8][lv]-1),dh=(1+(G.d.hp-1)*ramp)*(1+[0,.3,1,1.5][lv]*X),dd=(1+(G.d.dmg-1)*ramp)*(1+[0,.2,.6,.85][lv]*X);return{hp:dh*(.85+.4*f)*(1+.05*w)*(G.p&&has('cursed')?1.15:1),dmg:dd*(.85+.16*f)*(1+.025*w),w}}
 function mobPool(){return G.d.mobs.slice(0,Math.min(G.d.mobs.length,2+G.floor))}
 function freeSpot(minD){for(let i=0;i<300;i++){const x=rnd(1,R.w-2),y=rnd(1,R.h-2);if(R.t[y*R.w+x]!==1)continue;const px=x*T+T/2,py=y*T+T/2;if(Math.hypot(px-G.p.x,py-G.p.y)>minD)return{x:px,y:py}}return{x:R.cx,y:T*2}}
-function raidTick(dt){if(G.inDark||G.raidOff||!F||!RN)return;G.raidT-=dt;if(G.raidT>0)return;G.raidT=[32,28,24,20][G.dif.lv];
-  const ok=r=>r!==RN&&!['boss','start','shop','artifact'].includes(r.type)&&!r.raid,cur=F.list.filter(r=>r.raid);let tgt=null;
-  if(!cur.length)tgt=F.list.filter(ok).sort((a,b)=>Math.hypot(b.gx-RN.gx,b.gy-RN.gy)-Math.hypot(a.gx-RN.gx,a.gy-RN.gy))[0];else tgt=shuffle(cur.flatMap(r=>r.links.filter(ok)))[0];
-  if(!tgt)return;tgt.raid=1;toast(cur.length?'👹 Рейдеры захватили ещё одну комнату':'👹 На этаже появились рейдеры! Они захватывают карту')}
-function darkify(){for(const e of G.en){e.dk=1;e.hp*=1.8;e.max*=1.8;e.dmg*=1.5;e.xp=0;e.armor=(e.armor||0)*1.5;e.armorMax=(e.armorMax||0)*1.5}}
+// Рейдеры ходят по карте вместе с тобой: каждый твой переход = их ход
+function raidPath(from){const d=new Map([[from,0]]),q=[from];while(q.length){const a=q.shift();for(const b of a.links)if(!d.has(b)&&b.type!=='boss'){d.set(b,d.get(a)+1);q.push(b)}}return d}
+function raidPlan(){for(const r of F.list)r.rWarn=0;const cur=F.list.filter(r=>r.raid);if(!cur.length)return;
+  const d=raidPath(RN),fr=new Set();
+  const ok=r=>r.type!=='boss'&&!r.raid&&!r.cleansed;
+  const step=src=>{for(const a of src){const c=a.links.filter(ok);if(!c.length)continue;const best=Math.min(...c.map(b=>d.get(b)??99));for(const b of c)if((d.get(b)??99)===best)fr.add(b)}};
+  const lead=Math.min(...cur.map(r=>d.get(r)??99));step(cur.filter(r=>(d.get(r)??99)===lead||Math.random()<.25));
+  if(Math.random()<[0,0,.25,.4][G.dif.lv])step([...fr]);
+  for(const r of fr)r.rWarn=1}
+function raidTick(){if(G.inDark||G.raidOff||!F||!RN)return;G.rMoves=(G.rMoves||0)+1;
+  const grace=G.dif.lv===0?3:2,cur=F.list.filter(r=>r.raid);
+  if(!cur.length){if(G.rMoves<grace)return;if(G.rMoves===grace){F.start.rWarn=1;toast('👹 Рейдеры идут! Следующим ходом они появятся у входа');return}
+    F.start.raid=1;F.start.rWarn=0;toast('👹 Рейдеры появились у входа и пошли по твоему следу');raidPlan();return}
+  let n=0;for(const r of F.list)if(r.rWarn){r.rWarn=0;if(!r.raid&&!r.cleansed){r.raid=1;n++;if(r.type==='shop'&&!r.visited)r.razed=1}}
+  if(n)toast('👹 Рейдеры захватили комнат: '+n+(RN.raid?'. Они настигли тебя!':''));raidPlan()}
+function darkify(){const th=1+.12*(G.raidN||0);for(const e of G.en){e.dk=1;e.hp*=1.8*th;e.max*=1.8*th;e.dmg*=1.5*th;e.xp=0;e.armor=(e.armor||0)*1.5;e.armorMax=(e.armorMax||0)*1.5}}
 function goDark(){snd('portal');G.state='trans';fade(()=>{G.saveF={F,RN,bio:G.bio,d:G.d};G.inDark=1;
   G.d=Object.assign({},DARKW,G.dif,{hp:G.dif.hp*1.6,dmg:G.dif.dmg*1.4,floors:G.floor,bn:DARKW.n,n:DARKW.n,e:DARKW.e,boss:'voidking',mobs:DARKW.mobs});
   F=genFloor(7,G.floor);banner('🕳️ Тёмный мир');hint('Здесь всё сильнее обычного. В конце ждёт Бездушный король');enterRoom(F.start,true);G.state='play'})}
@@ -691,7 +709,8 @@ function setupCleared(node){
     else{R.portals.push({x:R.cx-T*2.5,y:R.cy,k:'map'});R.portals.push({x:R.cx+T*2.5,y:R.cy,k:'down'})}}
   else R.portals.push({x:R.cx,y:R.cy+(node.type==='start'?T*2:0),k:'map'});
   if(node.type==='artifact'&&!R.ped.length)addArt(R.cx,R.cy-T*2.5);
-  if(node.type==='shop'&&!R.ped.length){const f=G.floor;
+  if(node.type==='shop'&&node.razed&&!R.ped.length&&!node.bag){node.bag=1;const g=pick(SHOP.filter(x=>!['chest','relic'].includes(x.k)));R.ped.push({x:R.cx,y:R.cy-T*2.5,k:g.k,e:g.e,n:g.n+' (рюкзак торговца)',d:g.d,price:0});toast('🎒 Рейдеры разорили лавку, но торговец оставил рюкзак')}
+  if(node.type==='shop'&&!node.razed&&!R.ped.length){const f=G.floor;
     const goods=shuffle(SHOP.filter(g=>!(g.k==='chest'&&((G.bought&&G.bought.chest)||0)>=2)&&!(g.k==='relic'&&((G.bought&&G.bought.relic)||0)>=1))).slice(0,4);goods.forEach((g,i)=>R.ped.push({x:R.cx+(i-1.5)*T*2.3,y:R.cy-T*2.5,k:g.k,e:g.e,n:g.n,d:g.d,price:shopPrice(g)}))}
   if(R.portals.some(pt=>Math.hypot(G.p.x-pt.x,G.p.y-pt.y)<50))G.portalLock=true}
 function addArt(x,y,bk){
@@ -702,7 +721,7 @@ function sampleBD(){if((G.btm||0)>1){const v=Math.max(G.bd,G.bdRaw||0)/G.btm;G.b
 function roomCleared(){snd('clear');if(RN.type==='elite'||RN.type==='boss')sampleBD();
   if(R.waves>0){R.waves--;spawnWave('normal');toast('Новая волна!');return}
   RN.cleared=true;G.traps=[];haptic('heavy');{const p=G.p;if(p.roomHeal)heal(p.max*p.roomHeal);if(p.barMax)p.bar=p.barMax}for(const it of G.items)if(it.k!=='heart')it.vac=1;let msg='Комната зачищена';
-  if(RN.raidFight){RN.raid=0;RN.raidFight=0;G.raidN=(G.raidN||0)+1;G.bul=G.bul.filter(b=>b.from==='p');G.haz=[];G.rings=[];setupCleared(RN);if(G.raidN>=3&&!G.darkDone&&!G.inDark){RN.darkP=1;R.portals.push({x:R.cx+T*2.5,y:R.cy,k:'dark'});banner('🕳️ Открылся портал в Тёмный мир!')}else banner('Рейдеры изгнаны ('+Math.min(G.raidN,3)+'/3)');return}
+  if(RN.raidFight){RN.raid=0;RN.raidFight=0;RN.cleansed=1;G.raidN=(G.raidN||0)+1;G.bul=G.bul.filter(b=>b.from==='p');G.haz=[];G.rings=[];setupCleared(RN);if(G.raidN>=3&&!G.darkDone&&!G.inDark){RN.darkP=1;R.portals.push({x:R.cx+T*2.5,y:R.cy,k:'dark'});banner('🕳️ Открылся портал в Тёмный мир!')}else banner('Рейдеры изгнаны ('+Math.min(G.raidN,3)+'/3)');return}
   if(RN.type==='elite'){msg='Минибосс повержен! Забери артефакт';G.eliteArt=G.eliteArt||{};const ok=!G.eliteArt[G.floor]&&Math.random()<.5;if(ok)G.eliteArt[G.floor]=1;if(!ok||!addArt(R.cx,R.cy-T*2.5)){msg='Минибосс повержен';G.picks.push({t:'Минибосс повержен',s:'Выбери улучшение'})}}
   if(RN.type==='strong'){msg='Усиленная комната зачищена!';G.picks.push({t:'Высокая награда',s:'Выбери улучшение'});for(let i=0;i<12;i++)G.items.push({k:'cookie',x:R.cx+rnd(-30,30),y:R.cy+rnd(-30,30),t:0})}
   if(RN.type==='altar'){msg='Алтарь здоровья пробудился';R.ped.push({x:R.cx,y:R.cy-T*2.5,altar:1})}
@@ -892,7 +911,7 @@ function update(dt){
   fxParts(p);
   for(const h of G.haz)h.t-=dt;G.haz=G.haz.filter(h=>h.t>0);
   if(has('bombbag')){p.bbT=(p.bbT??5)-dt;if(p.bbT<=0&&G.en.length){p.bbT=5;G.bombs.push({x:p.x,y:p.y,f:1,pl:1})}}
-  tickTraps(dt);raidTick(dt);
+  tickTraps(dt);
   p.hazT-=dt;if(p.hazT<=0&&p.dashing<=0){const hz=G.haz.find(h=>Math.hypot(h.x-p.x,(h.y-p.y)*1.6)<h.r);if(hz){p.hazT=.5;if(!hz.k||hz.k==='fire')applyFx(p,'burn',1,5*G.d.dmg);else applyFx(p,'slow',.7)}}
   for(const rg of G.rings){rg.r+=rg.v*dt;const d=Math.hypot(p.x-rg.x,p.y-rg.y);if(!rg.hit&&Math.abs(d-rg.r)<16&&p.dashing<=0&&p.inv<=0){rg.hit=true;if(rg.stun){applyFx(p,'stun',rg.stun);if(!has('giantheart'))G.texts.push({x:p.x,y:p.y-26,t:.8,s:'Оглушён!',c:'#cfe9ff'})}if(rg.cold)applyFx(p,'cold',2);if(rg.dark)applyFx(p,'dark',1)}}
   G.rings=G.rings.filter(r=>r.r<r.max);
@@ -1326,32 +1345,33 @@ function drawHero(p){
 
 // ---------- карта этажа ----------
 const ICON={boss:'💀',artifact:'🏺',shop:'🛒',elite:'⭐',start:'🏠',strong:'⚔️',altar:'⛲'};
-const visible=r=>r.visited||r.raid||r.links.some(l=>l.visited);
+const visible=r=>true;
 function drawMap(g,size,interactive){
   const cell=size/GN,pad=cell*.14;g.clearRect(0,0,size,size);
   if(!interactive){g.fillStyle='rgba(0,0,0,.55)';g.fillRect(0,0,size,size)}
   const rooms=F.list.filter(visible);g.lineCap='round';
-  for(const a of rooms)for(const b of a.links)if(visible(b)&&(a.visited||b.visited)){g.strokeStyle='#4a3f55';g.lineWidth=cell*.16;g.beginPath();g.moveTo((a.gx+.5)*cell,(a.gy+.5)*cell);g.lineTo((b.gx+.5)*cell,(b.gy+.5)*cell);g.stroke()}
+  for(const a of rooms)for(const b of a.links)if(a.gx<b.gx||(a.gx===b.gx&&a.gy<b.gy)){g.strokeStyle=(a===RN||b===RN)&&interactive?'#8a7a4a':(a.visited&&b.visited)?'#5a4f68':'#2e2638';g.lineWidth=cell*.16;g.beginPath();g.moveTo((a.gx+.5)*cell,(a.gy+.5)*cell);g.lineTo((b.gx+.5)*cell,(b.gy+.5)*cell);g.stroke()}
   for(const r of rooms){const x=r.gx*cell+pad,y=r.gy*cell+pad,s=cell-pad*2,can=interactive&&RN.links.includes(r);
-    g.fillStyle=r===RN?'#3f7a4f':r.raid?'#6a1426':r.cleared?'#4a4252':r.visited?'#3a3242':'#1c1722';g.fillRect(x,y,s,s);
-    g.strokeStyle=r===RN?'#4cd97b':can?`rgba(255,194,61,${.6+Math.sin(performance.now()/200)*.4})`:'#2a2230';g.lineWidth=r===RN||can?Math.max(2,cell*.07):1;g.strokeRect(x,y,s,s);
+    g.fillStyle=r===RN?'#3f7a4f':r.raid?'#6a1426':r.rWarn?'#5a2410':r.cleared?'#4a4252':r.visited?'#3a3242':'#1c1722';g.fillRect(x,y,s,s);
+    g.strokeStyle=r===RN?'#4cd97b':r.rWarn&&!can?'#ff7a30':can?`rgba(255,194,61,${.6+Math.sin(performance.now()/200)*.4})`:'#2a2230';g.lineWidth=r===RN||can?Math.max(2,cell*.07):1;g.strokeRect(x,y,s,s);
     const ic=r.raid&&r!==RN?'👹':ICON[r.type];g.textAlign='center';g.textBaseline='middle';
     if(ic&&(r.type!=='start'||r.raid)){g.font=`${s*.55}px "Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif`;g.fillText(ic,x+s/2,y+s/2+1)}
-    else if(!r.visited){g.fillStyle='#6d6478';g.font=`800 ${s*.45}px Rubik,sans-serif`;g.fillText('?',x+s/2,y+s/2)}}
+    else if(!r.visited){g.fillStyle='#6d6478';g.beginPath();g.arc(x+s/2,y+s/2,s*.1,0,7);g.fill()}
+    if(r.razed){g.font=`${s*.32}px sans-serif`;g.fillText('🔥',x+s*.8,y+s*.22)}}
   g.textBaseline='alphabetic'}
 let mapRAF=null;
 function openMap(){
   G.state='map';joy.id=null;input.x=input.y=0;playing(false);haptic();
-  show(`<div class="wrap center"><h1>Карта этажа</h1><div class="sub">Выбери соседнюю комнату (подсвечены золотым)</div>
+  show(`<div class="wrap center"><h1>Карта этажа</h1><div class="sub">Выбери соседнюю комнату (подсвечены золотым). Каждый переход — это ход рейдеров</div>
     <canvas id="mapc" width="616" height="616" style="width:min(88vw,340px);height:min(88vw,340px)"></canvas>
-    <div class="legend"><span>💀 босс</span><span>⭐ минибосс</span><span>🏺 артефакт</span><span>🛒 лавка</span><span>⚔️ усиленная</span><span>⛲ алтарь</span><span>👹 рейдеры</span><span>? неизвестно</span></div>
+    <div class="legend"><span>💀 босс</span><span>⭐ минибосс</span><span>🏺 артефакт</span><span>🛒 лавка</span><span>⚔️ усиленная</span><span>⛲ алтарь</span><span>👹 рейдеры</span><span style="color:#ff7a30">▢ рейдеры придут сюда следующим ходом</span><span>• обычная комната</span></div>
     <button class="btn big gray" onclick="closeMap()">Остаться здесь</button></div>`,'dim');
   const mc=$('mapc'),mg=mc.getContext('2d');
   const loopMap=()=>{if(G&&G.state==='map'){drawMap(mg,616,true);mapRAF=requestAnimationFrame(loopMap)}};loopMap();
   mc.onclick=ev=>{const r=mc.getBoundingClientRect(),gx=Math.floor((ev.clientX-r.left)/r.width*GN),gy=Math.floor((ev.clientY-r.top)/r.height*GN);
     const tgt=RN.links.find(l=>l.gx===gx&&l.gy===gy);if(tgt)travel(tgt);else haptic()}}
 function closeMap(){cancelAnimationFrame(mapRAF);G.state='play';G.portalLock=true;playing(true)}
-function travel(node){snd('portal');cancelAnimationFrame(mapRAF);G.state='trans';fade(()=>{enterRoom(node);G.state='play';playing(true)})}
+function travel(node){snd('portal');cancelAnimationFrame(mapRAF);G.state='trans';fade(()=>{RN=node;raidTick();enterRoom(node);G.state='play';playing(true)})}
 function goDown(){snd('portal');G.state='trans';fade(()=>{nextFloor();G.state='play'})}
 function fade(fn){const f=$('fade');f.style.opacity=1;setTimeout(()=>{fn();setTimeout(()=>f.style.opacity=0,60)},230)}
 function nearPanel(){const nb=$('near'),p=G.p;let near=null,nd=130;if(G.state==='play')for(const pd of R.ped){if(pd.done||pd.altar)continue;const d=Math.hypot(pd.x-p.x,pd.y-p.y);if(d<nd){nd=d;near=pd}}
@@ -1364,7 +1384,7 @@ function hud(){
   const p=G.p;nearPanel();$('hpi').style.width=(p.hp/p.max*100)+'%';$('hpt').textContent=Math.ceil(p.hp)+' / '+Math.round(p.max);
   $('xpi').style.width=(G.xp/xpNeed()*100)+'%';
   const hp=clamp(p.hp/p.max,0,1);$('pf').style.setProperty('--hp',hp*100);$('pfL').textContent=G.lvl;const ce=CLASSES[p.cls].e;if($('pfE').textContent!==ce)$('pfE').textContent=ce;
-  const inf=`<span>🏰 ${G.floor}/${G.d.floors}</span><b>🪙 ${G.cookies}</b><span class="fx">${fxIcons(p)}</span>`;if($('info').innerHTML!==inf)$('info').innerHTML=inf;
+  const inf=`<span>🏰 ${G.floor}/${G.d.floors}</span>${G.raidN&&!G.darkDone?'<span>👹 '+Math.min(G.raidN,3)+'/3</span>':''}<b>🪙 ${G.cookies}</b><span class="fx">${fxIcons(p)}</span>`;if($('info').innerHTML!==inf)$('info').innerHTML=inf;
   const ar=p.arts.map(a=>ARTIFACTS.find(x=>x.id===a).e).join('');if($('arts').textContent!==ar)$('arts').textContent=ar;
   const c=CLASSES[p.cls];$('cdSkill').style.height=clamp(p.skT/(c.cd*p.cdm),0,1)*100+'%';$('cdDash').style.height=(p.dashC>0?0:clamp(p.dashT/p.dashCd,0,1)*100)+'%';$('dashN').textContent=p.dashN>1?p.dashC:''}
 
