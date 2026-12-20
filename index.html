@@ -169,215 +169,833 @@ h2{font-size:17px;margin:20px 2px 10px}
 <div id="scr"></div>
 <div id="fade"></div>
 
+<script>/*BALANCE-BEGIN*/
+/* =====================================================================
+   ЕДИНАЯ МОДЕЛЬ БАЛАНСА «Подземелье»  (balance.js)
+   ---------------------------------------------------------------------
+   Это ЕДИНСТВЕННЫЙ источник чисел баланса. Его используют:
+     • игра (build.js вставляет этот файл в index.html между маркерами
+       BALANCE-BEGIN / BALANCE-END — игра остаётся одним файлом);
+     • Balance Editor (editor/index.html);
+     • симулятор и тесты (sim.js, tests/*.js).
+   Все проценты хранятся десятичными дробями: 25% = 0.25.
+   Подробное описание формул и обоснование — в BALANCE.md.
+   Нельзя вписывать числа характеристик, цен, шансов и наград прямо в код
+   игры: добавь их сюда и считай через функции BF.
+   ===================================================================== */
+(function (root) {
+'use strict';
+
+const BAL_DEFAULT = {
+  version: '1.0',
+  name: 'Стандартный баланс v1.0',
+
+  /* ---------- 1. Индекс прогрессии P ----------
+     P растёт на 1 за каждый столбец карты этажа (0..6), этаж = 6 шагов.
+     P не зависит от того, сколько комнат игрок зачистил, поэтому
+     исследование этажа не наказывается ростом врагов.                */
+  prog: { stepsPerFloor: 6, darkWorldBonus: 2 },
+
+  /* ---------- 2. Ограничения характеристик (Soft Cap / Hard Cap) ----------
+     До Soft Cap характеристика работает линейно, выше — убывающая отдача,
+     асимптота = Hard Cap:
+       Eff = Raw,                                         Raw ≤ Soft
+       Eff = Soft + (Cap − Soft) * (1 − e^(−(Raw − Soft)/(Cap − Soft))),  Raw > Soft
+     critCap = 1 — шанс крита выше 100% ничего не даёт.
+     cdrCap — максимальное сокращение перезарядки умения.
+     spdBonusCap — максимальный бонус скорости бега от забега.        */
+  caps: { drSoft: 0.45, drCap: 0.75, evadeSoft: 0.4, evadeCap: 0.6, blockSoft: 0.4, blockCap: 0.6, resistCap: 0.85, critCap: 1, cdrCap: 0.65, spdBonusCap: 0.8, aspCap: 3.0 },
+
+  /* ---------- 3. Классы ----------
+     Базовые числа героев + профиль роли (1..5) для уникальности.
+     sim.* — параметры модели боя (не влияют на саму игру):
+       aoe — среднее число задетых целей в группе, uptime — доля времени
+       атаки, exposure — множитель входящих попаданий (ближний бой выше),
+       bossEff — доля урона по боссу (яд/горение по боссам ×0.5 и т.п.). */
+  classes: {
+    paladin: { hp: 180, spd: 145, dmg: 18,   rate: 0.44, range: 58,  block: 0.15, crit: 0,    cd: 7,   pierce: 0,
+      role: { range: 1, mobility: 2, survive: 5, aoe: 4, control: 2 }, sim: { aoe: 2.2, uptime: 0.72, exposure: 1.7, bossEff: 1.0, dot: 0 } },
+    sorc:    { hp: 118, spd: 150, dmg: 17,   rate: 0.48, range: 300, block: 0,    crit: 0,    cd: 5.5, pierce: 0,
+      role: { range: 5, mobility: 3, survive: 2, aoe: 5, control: 4 }, sim: { aoe: 1.9, uptime: 0.9,  exposure: 0.95, bossEff: 1.0, dot: 0.25 } },
+    archer:  { hp: 135, spd: 160, dmg: 13.5, rate: 0.42, range: 300, block: 0,    crit: 0.08, cd: 4.5, pierce: 0,
+      role: { range: 5, mobility: 4, survive: 3, aoe: 3, control: 3 }, sim: { aoe: 1.6, uptime: 0.92, exposure: 0.9,  bossEff: 1.0, dot: 0 } },
+    thief:   { hp: 90,  spd: 180, dmg: 7.3,  rate: 0.22, range: 250, block: 0,    crit: 0,    cd: 4,   pierce: 0,
+      role: { range: 4, mobility: 5, survive: 2, aoe: 3, control: 5 }, sim: { aoe: 1.5, uptime: 0.88, exposure: 0.85, bossEff: 0.8, dot: 0.9 } },
+  },
+
+  /* ---------- 4. Метапрогрессия героя ---------- */
+  hero: {
+    baseCrit: 0.05, baseCritM: 2,
+    lvlHp: 4, lvlDmg: 0.01,                  // за каждый уровень героя сверх 1-го
+    xp: { base: 60, growth: 1.35, softFrom: 15, softGrowth: 1.12 }, // опыт до след. уровня (см. BF.heroXpNeed)
+    tal: { hp: 8, dmg: 0.03, spd: 0.03, crit: 0.02, block: 0.02, shield: 0.3, elem: 0.08, cd: 0.04, critM: 0.1, psn: 0.08, evade: 0.015 },
+    talMax: 10, talCost: { base: 30, growth: 1.38 },
+    metaCost: { base: 40, growth: 1.45 },    // старые общие улучшения (S.meta), сейчас скрыты
+    recLv: [1, 5, 10, 15],                   // рекомендованный уровень героя (Тяж/Кошмар рассчитаны на сильную мету)
+    expMeta: { dmg: [1, 1.37, 2.2, 2.8], hp: [1, 1.5, 2.1, 2.6] }, // ожидаемая сила меты для сложности
+  },
+
+  /* ---------- 5. Сложности ----------
+     hp/dmg — множители врагов, growth — скорость роста по P,
+     cnt — плотность (бюджет угрозы), rew — награда, coin — монет за подбор,
+     shopM — множитель цен лавки, ele — доля стихийных врагов.             */
+  diffs: [
+    { floors: 3, hp: 1.1,  dmg: 1.05, cnt: 1.15, rew: 1,   growth: 1,    lv: 0, coin: 1, shopM: 0.9,  ele: 0 },
+    { floors: 4, hp: 1.43, dmg: 1.38, cnt: 1.15, rew: 1.8, growth: 1.15, lv: 1, coin: 2, shopM: 1,    ele: 0.15 },
+    { floors: 5, hp: 1.6,  dmg: 1.8,  cnt: 1.2,  rew: 2.8, growth: 1.25, lv: 2, coin: 2, shopM: 1.4,  ele: 0.3 },
+    { floors: 6, hp: 1.9,  dmg: 2.3,  cnt: 1.15, rew: 4.5, growth: 1.4,  lv: 3, coin: 3, shopM: 1.85, ele: 0.45 },
+  ],
+  diffRamp: { start: 0.45, perFloor: 0.3 },   // на 1-м этаже множитель сложности действует на 45%, дальше +30%/этаж
+
+  /* ---------- 6. Масштабирование врагов ----------
+     mode 'model'  — новая модель: только P, сложность, тип (НЕ зависит от силы игрока).
+     mode 'legacy' — старая адаптивная формула (рост от числа взятых улучшений).
+     EnemyHP  = Base * HpNorm * (1 + hpA*P*growth)^hpB * Diff * Category
+     EnemyDmg = Base * DmgNorm * (1 + dmgA*P*growth)^dmgB * Diff * Category   */
+  enemy: {
+    mode: 'model',
+    hpNorm: 0.85, hpA: 0.032, hpB: 3.36,
+    dmgNorm: 0.85, dmgA: 0.014, dmgB: 3.78,
+    armorPerP: 0.02,          // броня элитной брони растёт как HP; +2%/P сверху
+    eleHp: 1.15,              // стихийный враг: +15% HP
+    darkHp: 1.6, darkDmg: 1.4, // Тёмный мир: враги сильнее
+    legacy: { hpF: 0.4, dmgF: 0.16, hpW: 0.05, dmgW: 0.025, artW: 1.5, metaHp: [0, 0.3, 1, 1.5], metaDmg: [0, 0.2, 0.6, 0.85] },
+  },
+
+  /* ---------- 7. Категории противников ----------
+     used:false — категории нет в игре, коэффициенты заготовлены на будущее. */
+  categories: {
+    normal:    { hp: 1,   dmg: 1,    armor: 1,   coins: [1, 2], xp: 1,   used: true,  n: 'Обычный' },
+    enhanced:  { hp: 1.8, dmg: 1.25, armor: 1.5, coins: [2, 3], xp: 1.5, used: true,  n: 'Усиленный (комната ⚔️)', countM: 0.85 },
+    elite:     { hp: 3,   dmg: 1.35, armor: 2,   coins: [4, 6], xp: 3,   used: false, n: 'Элитный (не в игре)' },
+    champion:  { hp: 5,   dmg: 1.5,  armor: 2.5, coins: [6, 9], xp: 4,   used: false, n: 'Чемпион (не в игре)' },
+    raider:    { hp: 1.8, dmg: 1.5,  armor: 1.5, coins: [1, 1], xp: 0,   used: true,  n: 'Рейдер (захваченная комната)', perRaid: 0.12 },
+    miniboss:  { hp: 4,   dmg: 1.3,  armor: 3,   coins: [10, 10], xp: 6, used: true,  n: 'Минибосс (комната ⭐)', r: 1.5 },
+    boss:      { coins: [25, 25], used: true, n: 'Страж этажа' },
+    final:     { coins: [25, 25], used: true, n: 'Финальный босс' },
+  },
+
+  /* ---------- 8. Базовые противники ----------
+     threat — стоимость угрозы, считается автоматически BF.mobThreat(),
+     здесь можно задать вручную (null = авто).                            */
+  mobs: {
+    slime: { hp: 34, dmg: 11, spd: 62, xp: 2 },  bat: { hp: 17, dmg: 8, spd: 138, xp: 1 },
+    skel: { hp: 30, dmg: 11, spd: 60, xp: 3 },   ghost: { hp: 34, dmg: 11, spd: 86, xp: 3 },
+    spider: { hp: 28, dmg: 11, spd: 70, xp: 3 }, orc: { hp: 85, dmg: 18, spd: 62, xp: 5 },
+    eye: { hp: 46, dmg: 12, spd: 46, xp: 4 },    lavabat: { hp: 18, dmg: 8, spd: 140, xp: 2 },
+    fireslime: { hp: 40, dmg: 11, spd: 55, xp: 3 }, imp: { hp: 36, dmg: 12, spd: 105, xp: 3 },
+    iceskel: { hp: 26, dmg: 10, spd: 62, xp: 3, dodge: 0.35 }, aknight: { hp: 58, dmg: 14, spd: 58, xp: 5, armor: 55 },
+    rskel: { hp: 26, dmg: 11, spd: 60, xp: 3 },  firemage: { hp: 40, dmg: 12, spd: 50, xp: 4 },
+    cwolf: { hp: 40, dmg: 11, spd: 120, xp: 4 }, carcher: { hp: 30, dmg: 12, spd: 65, xp: 4 },
+    ent: { hp: 72, dmg: 14, spd: 45, xp: 5 },    infernal: { hp: 80, dmg: 19, spd: 58, xp: 6, armor: 30 },
+    dgnome: { hp: 44, dmg: 14, spd: 92, xp: 4 }, darcher: { hp: 32, dmg: 13, spd: 65, xp: 4 },
+    dmage: { hp: 42, dmg: 13, spd: 50, xp: 5 },  drake: { hp: 75, dmg: 20, spd: 80, xp: 6, armor: 50 },
+    iceknight: { hp: 55, dmg: 15, spd: 55, xp: 5, armor: 60 },
+  },
+  // множитель угрозы по поведению (дальний бой и колдуны опаснее)
+  aiThreat: { chase: 1, erratic: 0.85, shoot: 1.3, float: 1.05, leap: 1.1, charge: 1.2, shoot3: 1.35, feint: 1.15, caster: 1.4 },
+
+  /* ---------- 9. Бюджет угрозы комнаты (Threat Budget) ----------
+     Budget = base * (1 + a*P)^b * DiffCnt * (усиленная комната: countM)
+     Враги покупаются из пула биома, пока бюджет не исчерпан.
+     Ограничения: maxCount врагов, не больше rangedMax доли стрелков.       */
+  threat: { mode: 'budget', base: 62, a: 0.05, b: 1.0, unit: 10, minCost: 0.75, maxCount: 14, minCount: 3, rangedMax: 0.5, jitter: 0.15 },
+
+  /* ---------- 10. Боссы ----------
+     BossHP = ExpectedDPS(P, класс, сложность) * TTK * Uptime * (1 - Resist)
+     ExpectedDPS — DPS СРЕДНЕГО билда этого класса на этом этапе (из модели),
+     а не DPS конкретного игрока: сильный билд убивает босса быстрее.
+     dmgFrac — обычный удар босса = доля ОЖИДАЕМОГО макс. HP героя.          */
+  boss: {
+    mode: 'model',
+    ttkGuard: [12, 16, 22, 28], ttkFinal: [40, 55, 80, 100], darkTtkM: 1.3,
+    uptime: 0.62,
+    resGuard: [0, 0, 0.08, 0.1], resFinal: [0, 0.1, 0.2, 0.25],
+    hitCapGuard: [0.08, 0.06, 0.05, 0.045], hitCapFinal: [0.05, 0.035, 0.025, 0.02],
+    dmgFracGuard: [0.03, 0.05, 0.09, 0.12], dmgFracFinal: [0.045, 0.07, 0.13, 0.18], darkDmgM: 1.25, pDmg: 0.035, guardDmgK: 1.2,
+    dotM: 0.5, phaseInv: 2.2, phase3At: 0.3, guardPhase3Max: 0.2,
+    cd: { base: 1.5, rage: 1.0, fast: 0.8, perLv: 0.1, finalM: 0.88, finalPerLv: 0.08, rageM: 0.75 },
+    warnM: [1.15, 1.05, 1, 0.95],     // длительность предупреждений (зоны) по сложности
+    summon: { base: 3, rage: 1, hardBonus: 1 },
+    pat: { blackhole: 1.5, throw: 1.3, meteor: 1.4, blizzard: 1.1, homing: 1.1, lines: 1.2, cage: 1.2, cageCenter: 1.5, swing: 1.5 },
+    // старая формула (используется как нижняя граница и в режиме legacy)
+    legacy: { guardHp: 620, guardLv: [0.6, 0.85, 1, 1.1], finalHpK: 3.6, finalLv: [0.55, 0.9, 1.35, 1.7], finalDmgK: 1.2, finalDmgLv: [1, 1, 1.1, 1.2], grow: 0.08, catchUp: true },
+    adaptive: false,                   // true = старая подстройка под замеренный DPS игрока
+    hp: { slimeKing: 460, lich: 560, icequeen: 800, impmother: 1000, abysseye: 1450, giant: 760, cerberus: 1000, demon: 1500, togrid: 700, blightblade: 900, blightmage: 850, darklord: 1100, mirror: 1000, voidking: 1700 },
+    dmg: { slimeKing: 13, lich: 14, icequeen: 15, impmother: 17, abysseye: 19, giant: 15, cerberus: 17, demon: 20, togrid: 18, blightblade: 18, blightmage: 16, darklord: 19, mirror: 17, voidking: 24 },
+  },
+
+  /* ---------- 11. Опыт в забеге ---------- */
+  runXp: { needBase: 12, needPerLvl: 11, floorK: 0.15, toughM: 1.5, eliteM: 6, bossXp: 30, maxOrbs: 6 },
+
+  /* ---------- 12. Улучшения за уровень ----------
+     Редкость улучшения умножает его силу (m). Удача: w_i * (1 + luck * luckCoef_i). */
+  upRarity: { names: ['Обычное', 'Необычное', 'Редкое', 'Эпическое', 'Легендарное'], m: [1, 1.25, 1.5, 1.85, 2.3], w: [62, 25, 9.5, 3, 0.5], luckCoef: [0, 0.5, 1, 1.5, 2] },
+  picks: { options: 3, classShare: 0.45 },   // 45%: 1 классовое, иначе 2
+
+  /* Эффекты улучшений: [операция, поле, значение, (доп.)]. m — множитель редкости.
+     dmg — +X% базового урона (аддитивно), asp — +X% скорости атаки (аддитивно),
+     hp — +X макс. HP и лечение, spdM — скорость ×(1+X·m), add — p[поле] += X·m,
+     addMU — p[поле] += X·(m≥2 ? 2 : 1), mulInv — p[поле] ×= 1 − min(cap, X·m),
+     mulUp — p[поле] ×= 1 + X·m, set — p[поле] = X, bar — щит.                */
+  upgrades: {
+    dmg: { max: 6, fx: [['dmg', 0.2]] }, rate: { max: 5, fx: [['asp', 0.15]] }, hp: { max: 6, fx: [['hp', 20]] },
+    spd: { max: 3, fx: [['spdM', 0.1]] }, crit: { max: 4, fx: [['add', 'crit', 0.08]] }, life: { max: 4, fx: [['addR', 'life', 1]] },
+    cd: { max: 3, fx: [['mulInv', 'cdm', 0.2, 0.5]] }, armor: { max: 4, fx: [['add', 'dr', 0.08]] }, regen: { max: 4, fx: [['add', 'regen', 0.6]] },
+    xp: { max: 3, fx: [['add1', 'xpM', 0.25]] }, greed: { max: 2, fx: [['add1', 'ckM', 0.3]] }, resist: { max: 3, fx: [['res', 'all', 0.15]] },
+    ult: { max: 4, fx: [['mulUp', 'ultM', 0.25]] }, exec: { max: 3, fx: [['add', 'exec', 0.4]] }, bossd: { max: 3, fx: [['add', 'bossD', 0.2]] },
+    first: { max: 2, fx: [['add', 'first', 0.6]] }, rheal: { max: 3, fx: [['add', 'roomHeal', 0.08]] }, luck: { max: 3, fx: [['add', 'luck', 0.3]] },
+    barrier: { max: 3, fx: [['bar', 20]] }, thornU: { max: 3, fx: [['add', 'thornU', 1]] }, knock: { max: 2, fx: [['add1', 'kbM', 0.5], ['dmg', 0.06]] },
+    acro: { max: 1, fx: [['mulInv', 'dashCd', 0.12, 0.25]] },
+    pal_wide: { max: 3, fx: [['addMU', 'multi', 1]] }, pal_shield: { max: 3, fx: [['add', 'shX', 1.5]] },
+    pal_bash: { max: 3, fx: [['add1', 'bashM', 0.6], ['add1', 'bashR', 0.25]] }, pal_block: { max: 4, fx: [['addCap', 'block', 0.08, 0.6]] },
+    pal_holy: { max: 3, fx: [['holy', 'holy', 0.9]] }, pal_heal: { max: 1, fixed: 3, fx: [['set', 'bashHeal', 1]] },
+    pal_aura: { max: 3, fx: [['add', 'aura', 0.3]] }, pal_rev: { max: 1, fixed: 2, fx: [['set', 'revOn', 1]] },
+    pal_zeal: { max: 4, fx: [['dmg', 0.12], ['asp', 0.08]] },
+    sor_multi: { max: 3, fx: [['addMU', 'multi', 1]] }, sor_burn: { max: 3, fx: [['add1', 'burnM', 0.6]] },
+    sor_ice: { max: 2, fixed: 2, fx: [['inc1', 'iceN', 1]] }, sor_chain: { max: 3, fx: [['addMU', 'chainN', 1]] },
+    sor_nova: { max: 3, fx: [['addR', 'novaN', 8]] }, sor_burst: { max: 3, fx: [['add', 'burstN', 0.5]] },
+    sor_elem: { max: 4, fx: [['dmg', 0.1], ['add1', 'burnM', 0.3]] }, sor_fast: { max: 4, fx: [['asp', 0.15], ['mulUp1', 'rangeM', 0.1]] },
+    arc_multi: { max: 3, fx: [['addMU', 'multi', 1]] }, arc_pierce: { max: 3, fx: [['addMU', 'pierce', 1], ['armorM', 'armorM', 1]] },
+    arc_crit: { max: 4, fx: [['add', 'crit', 0.07], ['add', 'critM', 0.15]] }, arc_volley: { max: 3, fx: [['addR', 'volN', 4]] },
+    arc_range: { max: 3, fx: [['mulUp1', 'rangeM', 0.25], ['dmg', 0.08]] }, arc_mark: { max: 2, fx: [['add', 'markM', 0.15]] },
+    arc_head: { max: 2, fx: [['add', 'headshot', 0.05]] }, arc_slow: { max: 1, fixed: 2, fx: [['set', 'slowHit', 1]] },
+    thf_multi: { max: 3, fx: [['addMU', 'multi', 1]] }, thf_poison: { max: 3, fx: [['incMU', 'psnN', 1]] },
+    thf_toxic: { max: 3, fx: [['add1', 'psnM', 0.6]] }, thf_evade: { max: 3, fx: [['add', 'evade', 0.12]] },
+    thf_fan: { max: 3, fx: [['addR', 'fanN', 4]] }, thf_back: { max: 3, fx: [['add', 'backstab', 0.25]] },
+    thf_smoke: { max: 1, fixed: 2, fx: [['set', 'smoke', 1]] }, thf_bleed: { max: 1, fixed: 2, fx: [['set', 'bleedHit', 1]] },
+  },
+
+  /* ---------- 13. Артефакты ----------
+     fx — постоянные эффекты при получении (те же операции, m = 1).
+     proc — параметры срабатываний (шанс, перезарядка, множитель урона).
+     Защита от бесконечных цепочек: молния не вызывает молнию (флаг inCh),
+     взрывы/облака срабатывают один раз на смерть врага (флаг dead).       */
+  artifacts: {
+    thorns: { proc: { mult: 2, icd: 0.5 } }, heart: { fx: [['hpFull', 50]] },
+    owl: { fx: [['add', 'crit', 0.2], ['set', 'critM', 2.5]] }, wind: { fx: [['mulDown', 'dashCd', 0.2], ['spdM', 0.1]] },
+    orbit: { proc: { mult: 0.6, icd: 0.35, n: 2 } }, fang: { fx: [['add', 'life', 2]] },
+    phoenix: { fx: [['add', 'revive', 1]] }, twin: { proc: { mult: 0.5, delay: 0.13 } },
+    flame: {}, frost: { proc: { stacks: 1 } }, venom: {},
+    glass: { fx: [['dmg', 0.3], ['hpLoss', 25]] }, turtle: { fx: [['hp', 60], ['spdM', -0.1]] },
+    purse: { fx: [['add1', 'ckM', 0.5]] }, root: { fx: [['add', 'regen', 1]] },
+    clover: { fx: [['add', 'crit', 0.1], ['add', 'evade', 0.1]] }, hourglass: { fx: [['mulDown', 'cdm', 0.35]] },
+    storm: { proc: { chance: 0.25, mult: 0.6 } }, blast: { proc: { mult: 0.8, radius: 80 } },
+    ward: { proc: { cd: 10 } }, rage: { proc: { mult: 1.4, below: 0.4 } }, mirror: { proc: { chance: 0.25 } },
+    meat: { proc: { heal: 1 } }, dice: { proc: { opts: 1 } },
+    res_fire: { fx: [['res', 'burn', 0.6], ['hp', 20]] }, res_ice: { fx: [['res', 'cold', 0.6], ['res', 'slow', 0.4]] },
+    res_poison: { fx: [['res', 'poison', 0.6], ['res', 'bleed', 0.6]] }, res_all: { fx: [['res', 'all', 0.25]] },
+    iron_will: { fx: [['res', 'stun', 0.7], ['add', 'dr', 0.1]] }, dash2: { fx: [['dash2', 'dashN', 2]] },
+    dash_dmg: { fx: [['add', 'dashDmg', 1.2]] }, phase: { proc: { inv: 0.45 } }, ult_power: { fx: [['mulUp', 'ultM', 0.5]] },
+    echo: { proc: { delay: 0.6 } }, soul: { proc: { cd: 0.6 } }, heartstone: { proc: { heal: 3 } },
+    cheetah: { fx: [['spdM', 0.2], ['asp', 0.12]] }, critheal: { fx: [['add', 'crit', 0.08]], proc: { heal: 3 } },
+    bell: { proc: { cd: 7, mult: 1.2, radius: 130 } }, secondwind: { proc: { below: 0.3, heal: 0.35 } },
+    pcloud: { proc: { stacks: 2, radius: 80 } }, anvil: { fx: [['dmg', 0.15], ['armorM', 'armorM', 1]] },
+    vampcape: { proc: { heal: 0.01 } }, lantern: { proc: { mult: 1.25 } }, boomerang: { proc: { cd: 2, mult: 0.9 } },
+    chainmail: { fx: [['add', 'dr', 0.15], ['spdM', -0.05]] }, midas: { proc: { coins: 2 } }, tome: { proc: { every: 4 } },
+    cursed: { fx: [['dmg', 0.25]], proc: { mobHp: 1.15 } }, icearmor: { proc: { stacks: 2 } },
+    gambler: { fx: [['add', 'crit', -0.05], ['add', 'critM', 1]] },
+    lichphyl: { boss: 1, fx: [['add', 'revive', 1], ['dmg', 0.1]] }, icecrown: { boss: 1, fx: [['res', 'cold', 1, 'set'], ['set', 'slowHit', 1]] },
+    impheart: { boss: 1, fx: [['dmg', 0.2], ['add', 'dashDmg', 0.8]] }, abyssgaze: { boss: 1, fx: [['dmg', 0.25], ['add', 'crit', 0.1]] },
+    cerbfang: { boss: 1, fx: [['dmg', 0.15]] }, giantheart: { boss: 1, fx: [['hp', 40]] },
+    slimecrown: { boss: 1, proc: { xp: 1.5 } }, demonhorn: { boss: 1, fx: [['dmg', 0.3], ['hpLoss', 15]] },
+    roots: { proc: { chance: 0.08, dur: 0.8 } }, darkblade: { proc: { dur: 3 } }, chaosheart: { fx: [['dmg', 0.3]], proc: { min: 0.6, max: 1.4 } },
+    pilgrim: {}, holywater: {}, bombbag: { proc: { cd: 5, mult: 3 } }, gildring: { fx: [['add1', 'ckM', 0.4]], proc: { loss: 3 } },
+    shadowstep: { proc: { dur: 1.2, mult: 1.6 } }, mimemask: { proc: { chance: 0.1, dur: 1.5 } },
+    trapmaster: { fx: [['dmg', 0.1]] }, voidheart: { boss: 1, fx: [['dmg', 0.25], ['hp', 40]] },
+  },
+  artRules: { eliteChance: 0.3, eliteOnePerFloor: true, guardianEvenFloors: true, darkTakesDmg: 1.2 },
+  // общие боевые числа
+  combat: { psnK: 0.3, burnK: 0.35, bleedK: 0.3, chainK: 0.6, invHit: 0.65, invAvoid: 0.3, dmgRoll: [0.9, 1.1], shieldDR: 0.8, darkTaken: 1.2, lifeBudget: 2, dotOnBoss: 0.5, armorChip: 0.6, hardArmChip: 0.4, multiDmg: 0.65 },
+
+  /* ---------- 14. Редкости и экипировка ----------
+     StatValue = StatBase * RarityM * (1 + tierStep * Tier) * U(rollMin, rollMax) * Slot
+     Бюджет вещи (Item Power) = Σ stat / StatBase. extra — число доп. свойств. */
+  items: {
+    names: ['Обычный', 'Необычный', 'Редкий', 'Эпический', 'Легендарный', 'Мифический'],
+    m: [1, 1.25, 1.55, 1.9, 2.3, 2.8], extra: [0, 1, 1, 2, 3, 3], sell: [4, 8, 16, 32, 65, 140],
+    tierStep: 0.12, roll: [0.85, 1.15], extraF: 0.6, armorHpF: 0.6,
+    stat: { hp: 10, dmg: 4, spd: 2.5, crit: 2, rate: 3, dr: 2, regen: 0.25 },
+    bag: 40,
+  },
+
+  /* ---------- 15. Таблицы выпадения (Weighted Random) ----------
+     Порядок: Common, Uncommon, Rare, Epic, Legendary, Mythic.
+     P_i = W_i / ΣW. Удача: W_i' = W_i * (1 + Luck * luckCoef_i), затем нормализация. */
+  loot: {
+    luckCoef: [0, 0.25, 0.5, 1, 1.5, 2],
+    bossLoot: [[65, 25, 8, 2, 0, 0], [45, 33, 15, 6, 1, 0], [28, 36, 24, 9, 3, 0], [12, 30, 32, 18, 7, 1]],
+    finalBonusShift: 1,                // финальный босс даёт ещё одну вещь по таблице следующей сложности
+    chests: [
+      { k: 'wood', price: 120, w: [62, 27, 9, 2, 0, 0], pity: { minR: 2, soft: 8,  inc: 0.04, hard: 18 } },
+      { k: 'iron', price: 380, w: [15, 40, 30, 12, 3, 0], pity: { minR: 3, soft: 6, inc: 0.05, hard: 14 } },
+      { k: 'gold', price: 950, w: [0, 8, 32, 38, 18, 4], pity: { minR: 4, soft: 5, inc: 0.06, hard: 12 } },
+    ],
+    pityOn: true,
+    dupReroll: 3,                     // если у героя уже ≥3 вещи этого слота такой же редкости и выше — слот перебрасывается 1 раз
+    heartChance: 0.05, heartHeal: 15,
+    // Таблицы для механик, которых пока НЕТ в игре (предложение, used:false)
+    proposed: {
+      NormalRoom: [60, 28, 10, 1.8, 0.2, 0], EliteRoom: [25, 40, 25, 8, 1.9, 0.1], MiniBoss: [10, 30, 35, 20, 4.8, 0.2],
+      Boss: [0, 15, 40, 35, 9, 1], FinalBoss: [0, 0, 25, 45, 27, 3], SecretRoom: [0, 10, 40, 35, 13, 2], Event: [30, 35, 22, 10, 2.7, 0.3], Shop: [40, 35, 18, 6, 1, 0],
+    },
+  },
+
+  /* ---------- 16. Экономика ----------
+     Монеты 🪙 — валюта забега (лавка). Котлетки 🍪 — постоянная валюта.
+     Обмен в конце: win: cv(c)*winRate + winBonus*rew ; loss: cv(c)*lossRate
+     cv(c) = c ≤ soft ? c : soft + (c − soft) * softRate  (защита от фарма)  */
+  economy: {
+    killCoins: { normal: [1, 2], tough: [2, 3], elite: 10, boss: 25, raider: 1 },
+    strongRoomCoins: 12, allMaxedCoins: 30, allMaxedHeal: 0.3,
+    convert: { win: 0.25, loss: 0.1, soft: 1500, softRate: 0.4, winBonus: 20 },
+    runXp: { kill: 2, floor: 30, win: 120 },
+    bossHeal: 0.3, darkBonus: 100,           // монет за выход из Тёмного мира × (1 + уровень сложности)
+  },
+
+  /* ---------- 17. Лавка ----------
+     Price = p0 * base * (1 + floorStep*(floor−1)) * DiffShopM * (1 + repeatStep*bought)
+     p0 = round(IP * coinPerIP * premium) — цена из силы товара (IP).
+     IP: 1 IP ≈ +1% DPS или эквивалент живучести/лечения (см. BALANCE.md). */
+  shop: {
+    base: 1.8, floorStep: 0.4, repeatStep: 0.4, offer: 4, maxChest: 1, maxRelic: 1, coinPerIP: 2.8, priceMode: 'ip',
+    goods: {
+      potion: { ip: 5,   heal: 0.5 },          bigpot: { ip: 10.5, heal: 1 },     scroll: { ip: 18 },
+      maxhp: { ip: 8,    hp: 15 },              whet: { ip: 10,  dmg: 0.1 },       oil: { ip: 8, asp: 0.08 },
+      lens: { ip: 5,     crit: 0.05 },          boots: { ip: 6.5, spd: 0.08 },     tonic: { ip: 8.5, regen: 0.5 },
+      charm: { ip: 12,   bar: 20 },             resist: { ip: 8,  res: 0.15 },      clock: { ip: 10, cdm: 0.1 },
+      tmap: { ip: 6.5,   ckM: 0.3 },            tome: { ip: 18 },                  chest: { ip: 26 },
+      feast: { ip: 38,   hp: 30, bar: 40, premium: 1.4 }, relic: { ip: 32, dmg: 0.2, asp: 0.1, premium: 2.1 },
+    },
+    legacyP0: { potion: 14, bigpot: 30, scroll: 42, maxhp: 24, whet: 30, oil: 30, lens: 26, boots: 18, tonic: 24, charm: 34, resist: 22, clock: 32, tmap: 18, tome: 46, chest: 72, feast: 150, relic: 190 },
+  },
+
+  /* ---------- 18. Предложения (не в игре) ---------- */
+  proposed: {
+    roomRewards: {
+      normal: { gold: 1, healing: 0.2, equipment: 0.15, artifact: 0.1, key: 0.05, upgradeMat: 0.25, meta: 0.05 },
+      elite:  { gold: 1, healing: 0.35, equipment: 0.4, artifact: 0.3, key: 0.15, upgradeMat: 0.5, meta: 0.2 },
+      boss:   { gold: 1, healing: 0.6, equipment: 1, artifact: 1, key: 0.3, upgradeMat: 1, meta: 1 },
+    },
+    healCost: { base: 20, perP: 0.08 }, rerollCost: { base: 10, growth: 1.5 }, upgradeCost: { base: 50, growth: 1.25 },
+  },
+
+  /* ---------- 19. Параметры симулятора (только модель, в игру не идут) ----------
+     hitRate — попаданий по герою в секунду на 1 живого врага (до лимита неуязвимости).
+     Профили игрока: новичок / средний / опытный.                              */
+  sim: {
+    skills: { novice: { hit: 0.11, bossHit: 0.22, pickNoise: 0.6, n: 'Новичок' }, avg: { hit: 0.07, bossHit: 0.12, pickNoise: 0.3, n: 'Средний' }, expert: { hit: 0.045, bossHit: 0.07, pickNoise: 0.1, n: 'Опытный' } },
+    metas: {
+      // r0..r3 — ожидаемая мета для сложности (рекомендованный уровень героя)
+      r0: { lvl: 1, tal: 0, gearTier: 0, gearR: 0, n: 'Ожидаемая: Лёгкая' },
+      r1: { lvl: 5, tal: 2, gearTier: 0, gearR: 1, n: 'Ожидаемая: Нормальная' },
+      r2: { lvl: 7, tal: 4, gearTier: 1, gearR: 2, n: 'Ожидаемая: Тяжёлая' },
+      r3: { lvl: 9, tal: 6, gearTier: 2, gearR: 3, n: 'Ожидаемая: Кошмар' },
+      new: { lvl: 1, tal: 0, gearTier: 0, gearR: 0, n: 'Новый герой' },
+      mid: { lvl: 7, tal: 3, gearTier: 1, gearR: 2, n: 'Средняя мета' },
+      max: { lvl: 15, tal: 8, gearTier: 3, gearR: 4, n: 'Сильная мета' },
+    },
+    clearAll: 0.8,             // доля комнат этажа, которые игрок зачищает
+    approachTime: 1.2,         // сек на подход/перемещение в каждой комнате
+    shopBuyShare: 0.9,
+  },
+};
+
+/* =====================================================================
+   ФОРМУЛЫ (BF). Все функции чистые: получают конфиг B явно или берут
+   текущий BAL. Защита от NaN/Infinity — через BF.num().
+   ===================================================================== */
+function clone(o) { return JSON.parse(JSON.stringify(o)); }
+let BAL = clone(BAL_DEFAULT);
+
+const BF = {
+  num(v, d) { return Number.isFinite(v) ? v : (d || 0); },
+  clamp(v, a, b) { return Math.max(a, Math.min(b, v)); },
+  MU(m) { return m >= 2 ? 2 : 1; },
+  /** Soft/Hard cap: линейно до soft, выше — Eff = soft + (cap−soft)(1 − e^(−(raw−soft)/(cap−soft))) */
+  dr(raw, cap, soft) { raw = Math.max(0, BF.num(raw)); soft = Math.min(soft == null ? 0 : soft, cap); if (raw <= soft) return raw; const r = cap - soft; return r > 0 ? soft + r * (1 - Math.exp(-(raw - soft) / r)) : cap; },
+
+  /* ---------- прогрессия ---------- */
+  /** P = stepsPerFloor * (floor − 1) + column  (+бонус Тёмного мира) */
+  P(floor, col, dark, B) { B = B || BAL; return Math.max(0, B.prog.stepsPerFloor * (floor - 1) + BF.clamp(col || 0, 0, B.prog.stepsPerFloor) + (dark ? B.prog.darkWorldBonus : 0)); },
+  ramp(floor, B) { B = B || BAL; return Math.min(1, B.diffRamp.start + B.diffRamp.perFloor * (floor - 1)); },
+  diffM(dl, floor, key, B) { B = B || BAL; const d = B.diffs[dl]; return 1 + (d[key] - 1) * BF.ramp(floor, B); },
+
+  /* ---------- враги ---------- */
+  /** Множители HP/урона обычного врага в модели (без категории). */
+  enemyMul(P, dl, floor, B) {
+    B = B || BAL; const E = B.enemy, d = B.diffs[dl], g = d.growth || 1;
+    const hp = E.hpNorm * Math.pow(1 + E.hpA * P * g, E.hpB) * BF.diffM(dl, floor, 'hp', B);
+    const dmg = E.dmgNorm * Math.pow(1 + E.dmgA * P * g, E.dmgB) * BF.diffM(dl, floor, 'dmg', B);
+    return { hp: BF.num(hp, 1), dmg: BF.num(dmg, 1) };
+  },
+  /** Старая формула игры (до модели): растёт от взятых улучшений w и меты X. */
+  enemyMulLegacy(floor, dl, w, X, B) {
+    B = B || BAL; const L = B.enemy.legacy, d = B.diffs[dl], f = (floor - 1) * (d.growth || 1), r = BF.ramp(floor, B);
+    const dh = (1 + (d.hp - 1) * r) * (1 + L.metaHp[d.lv] * (X || 0)), dd = (1 + (d.dmg - 1) * r) * (1 + L.metaDmg[d.lv] * (X || 0));
+    return { hp: dh * (0.85 + L.hpF * f) * (1 + L.hpW * w), dmg: dd * (0.85 + L.dmgF * f) * (1 + L.dmgW * w) };
+  },
+  /** Стоимость угрозы врага: unit * sqrt(hp/30 * dmg/11) * поведение */
+  mobThreat(k, ai, B) {
+    B = B || BAL; const m = B.mobs[k]; if (!m) return B.threat.unit;
+    if (m.threat) return m.threat;
+    const arm = 1 + (m.armor || 0) / 100, dod = 1 / (1 - (m.dodge || 0));
+    return B.threat.unit * Math.max(B.threat.minCost || 0, Math.sqrt((m.hp / 30) * arm * dod * (m.dmg / 11)) * (B.aiThreat[ai] || 1));
+  },
+  /** Бюджет угрозы комнаты */
+  threatBudget(P, dl, type, B) {
+    B = B || BAL; const T = B.threat, d = B.diffs[dl];
+    const cm = type === 'strong' ? (B.categories.enhanced.countM || 1) : 1;
+    return T.base * Math.pow(1 + T.a * P, T.b) * d.cnt * cm;
+  },
+  /** Состав комнаты по бюджету. pool: [{k, ai}], rnd(): 0..1 */
+  rollRoom(P, dl, type, pool, rnd, B) {
+    B = B || BAL; const T = B.threat;
+    let budget = BF.threatBudget(P, dl, type, B) * (1 + (rnd() * 2 - 1) * T.jitter);
+    const out = []; let ranged = 0;
+    const isR = ai => ai === 'shoot' || ai === 'shoot3' || ai === 'caster';
+    for (let guard = 0; guard < 60 && out.length < T.maxCount; guard++) {
+      let cand = pool.filter(m => BF.mobThreat(m.k, m.ai, B) <= Math.max(budget, T.unit * 0.8) + 1e-9);
+      if (ranged >= Math.ceil(T.maxCount * T.rangedMax) || (out.length >= 2 && ranged / out.length >= T.rangedMax)) cand = cand.filter(m => !isR(m.ai));
+      if (!cand.length) { if (out.length >= T.minCount) break; cand = pool.filter(m => !isR(m.ai)); if (!cand.length) cand = pool; }
+      const m = cand[Math.floor(rnd() * cand.length)];
+      out.push(m.k); if (isR(m.ai)) ranged++;
+      budget -= BF.mobThreat(m.k, m.ai, B);
+      if (budget <= 0 && out.length >= T.minCount) break;
+    }
+    return out;
+  },
+  legacyCount(floor, dl, type, rnd, B) { B = B || BAL; const d = B.diffs[dl]; return Math.round((4 + Math.floor(rnd() * 3) + floor) * d.cnt * (type === 'strong' ? 0.85 : 1)); },
+
+  /* ---------- герой ---------- */
+  /** Опыт с уровня l на l+1. До softFrom: n(l+1) = floor(n(l) * growth) (как раньше в игре),
+      дальше рост мягче (softGrowth), чтобы не было стены гринда. */
+  heroXpNeed(l, B) { B = B || BAL; const X = B.hero.xp; let n = X.base; for (let i = 1; i < l; i++) n = Math.floor(n * (i < X.softFrom ? X.growth : X.softGrowth)); return n; },
+  heroLvl(xp, B) { B = B || BAL; const X = B.hero.xp; let l = 1, n = X.base; while (xp >= n && l < 999) { xp -= n; n = Math.floor(n * (l < X.softFrom ? X.growth : X.softGrowth)); l++; } return { l, cur: xp, need: n }; },
+  heroXpTotal(l, B) { B = B || BAL; const X = B.hero.xp; let s = 0, n = X.base; for (let i = 1; i < l; i++) { s += n; n = Math.floor(n * (i < X.softFrom ? X.growth : X.softGrowth)); } return s; },
+  talCost(l, B) { B = B || BAL; return Math.round(B.hero.talCost.base * Math.pow(B.hero.talCost.growth, l)); },
+  metaCost(l, B) { B = B || BAL; return Math.round(B.hero.metaCost.base * Math.pow(B.hero.metaCost.growth, l)); },
+  /** Стартовые характеристики героя: класс + уровень + таланты + экипировка (q — сумма статов вещей) */
+  heroStats(cls, L, t, q, B) {
+    B = B || BAL; const c = B.classes[cls], H = B.hero, T = H.tal; t = t || {}; q = q || {}; L = Math.max(0, L || 0);
+    return {
+      max: Math.round(c.hp + L * H.lvlHp + (t.hp || 0) * T.hp + (q.hp || 0)),
+      dmg: c.dmg * (1 + L * H.lvlDmg + (t.dmg || 0) * T.dmg + (q.dmg || 0) / 100),
+      spd: c.spd * (1 + (t.spd || 0) * T.spd + (q.spd || 0) / 100),
+      rate: c.rate / (1 + (q.rate || 0) / 100),
+      crit: H.baseCrit + (c.crit || 0) + (t.crit || 0) * T.crit + (q.crit || 0) / 100,
+      dr: (q.dr || 0) / 100, regen: q.regen || 0, block: (c.block || 0) + (t.block || 0) * T.block, shX: (t.shield || 0) * T.shield,
+      burnM: 1 + (t.elem || 0) * T.elem, cdm: 1 - (t.cd || 0) * T.cd, critM: H.baseCritM + (t.critM || 0) * T.critM,
+      psnM: 1 + (t.psn || 0) * T.psn, evade: (t.evade || 0) * T.evade, L: L + 1,
+    };
+  },
+  /** Эффективные защиты героя (с diminishing returns) */
+  effDR(p, B) { B = B || BAL; return BF.dr(p.dr || 0, B.caps.drCap, B.caps.drSoft); },
+  effEvade(p, B) { B = B || BAL; return BF.dr(p.evade || 0, B.caps.evadeCap, B.caps.evadeSoft); },
+  effBlock(p, B) { B = B || BAL; return BF.dr(p.block || 0, B.caps.blockCap, B.caps.blockSoft); },
+  effCrit(p, B) { B = B || BAL; return BF.clamp(p.crit || 0, 0, B.caps.critCap); },
+  effCdm(p, B) { B = B || BAL; return Math.max(1 - B.caps.cdrCap, p.cdm || 1); },
+  /** DPS = Damage * AttackSpeed * (1 + Crit*(CritMult − 1)), AttackSpeed = 1/rate */
+  dps(p, B) { const cr = BF.effCrit(p, B); return BF.num((p.dmg || 0) / Math.max(0.05, p.rate || 1) * (1 + cr * ((p.critM || 2) - 1))); },
+  /** Эффективное здоровье: EHP = MaxHP / ((1 − DR)(1 − Avoid)) */
+  ehp(p, B) { const dr = BF.effDR(p, B), av = 1 - (1 - BF.effEvade(p, B)) * (1 - BF.effBlock(p, B)); return BF.num((p.max || 1) / Math.max(0.05, (1 - dr) * (1 - av))); },
+
+  /** Применение эффекта улучшения/артефакта к герою. hooks.heal(v), hooks.addDmg, hooks.addAsp */
+  applyFx(p, fxList, m, H, B) {
+    B = B || BAL; m = m || 1; const MU = BF.MU(m);
+    for (const f of fxList || []) {
+      const [op, k, v, x] = f;
+      switch (op) {
+        case 'dmg': H.addDmg(p, k * m); break;                      // k = значение
+        case 'asp': H.addAsp(p, k * m); break;
+        case 'hp': { const a = Math.round(k * m); p.max += a; H.heal(a); break; }
+        case 'hpFull': p.max += Math.round(k * m); p.hp = p.max; break;
+        case 'hpLoss': p.max = Math.max(20, p.max - k); p.hp = Math.min(p.hp, p.max); break;
+        case 'spdM': p.spd *= 1 + k * m; break;
+        case 'add': p[k] = (p[k] || 0) + v * m; break;
+        case 'addR': p[k] = (p[k] || 0) + Math.round(v * m); break;
+        case 'add1': p[k] = (p[k] || 1) + v * m; break;
+        case 'inc1': p[k] = (p[k] || 1) + v; break;
+        case 'incMU': p[k] = (p[k] || 1) + v * MU; break;
+        case 'addMU': p[k] = (p[k] || 0) + v * MU; break;
+        case 'addCap': p[k] = Math.min(x, (p[k] || 0) + v * m); break;
+        case 'mulInv': p[k] *= 1 - Math.min(x, v * m); break;
+        case 'mulDown': p[k] *= 1 - v; break;
+        case 'mulUp': p[k] = (p[k] || 1) * (1 + v * m); break;
+        case 'mulUp1': p[k] = (p[k] || 1) * (1 + v * m); break;
+        case 'set': p[k] = v; break;
+        case 'res': p.res = p.res || {}; p.res[k] = x === 'set' ? v : (p.res[k] || 0) + v * m; break;
+        case 'bar': { const a = Math.round(k * m); p.barMax = (p.barMax || 0) + a; p.bar = p.barMax; break; }
+        case 'armorM': p.armorM = Math.max(p.armorM || 1, 1 + v * m); break;
+        case 'holy': p.holy = Math.max(p.holy || 0, v * m); p.holyN = Math.max(1, (p.holyN || 4) - 1); break;
+        case 'dash2': if (p.dashN < v) { p.dashN++; p.dashC++; } break;
+      }
+    }
+  },
+  upFx(id, B) { B = B || BAL; return (B.upgrades[id] || {}).fx || []; },
+  /** Значение эффекта для подписи: UV('dmg') → 0.2 (первое число эффекта) */
+  uv(id, i, B) { B = B || BAL; const f = ((B.upgrades[id] || B.artifacts[id] || {}).fx || [])[i || 0]; if (!f) return 0; return typeof f[1] === 'number' ? f[1] : f[2]; },
+  pr(id, key, B) { B = B || BAL; const a = B.artifacts[id]; return a && a.proc ? a.proc[key] : undefined; },
+
+  /** Веса редкости улучшения с учётом удачи */
+  upWeights(luck, B) { B = B || BAL; const U = B.upRarity; return U.w.map((w, i) => w * (1 + (luck || 0) * U.luckCoef[i])); },
+  /** Weighted random с удачей и нормализацией: FinalW_i = W_i*(1+Luck*Coef_i) */
+  lootWeights(w, luck, B) { B = B || BAL; const c = B.loot.luckCoef; return w.map((x, i) => Math.max(0, x * (1 + (luck || 0) * (c[i] || 0)))); },
+  probs(w) { const s = w.reduce((a, b) => a + Math.max(0, b), 0); return s > 0 ? w.map(x => Math.max(0, x) / s) : w.map(() => 0); },
+  wpick(w, rnd) { let t = 0; for (const x of w) t += Math.max(0, x); let r = rnd() * t; for (let i = 0; i < w.length; i++) { if ((r -= Math.max(0, w[i])) < 0) return i; } return 0; },
+  /** Pity: Chance = min(1, Base + max(0, Fails − SoftStart + 1) * Inc); при Fails ≥ Hard−1 → 1 */
+  pityChance(base, fails, P) { if (fails >= P.hard - 1) return 1; return Math.min(1, base + Math.max(0, fails - P.soft + 1) * P.inc); },
+  /** Бросок редкости сундука с pity. Возвращает {r, fails} */
+  rollChest(ci, fails, rnd, luck, B) {
+    B = B || BAL; const C = B.loot.chests[ci], w = BF.lootWeights(C.w, luck, B), P = C.pity;
+    if (!B.loot.pityOn || !P) return { r: BF.wpick(w, rnd), fails: 0 };
+    const pr = BF.probs(w), base = pr.slice(P.minR).reduce((a, b) => a + b, 0);
+    if (base <= 0) return { r: BF.wpick(w, rnd), fails: 0 };
+    const c = BF.pityChance(base, fails || 0, P), hi = rnd() < c;
+    const ww = w.map((x, i) => (hi ? i >= P.minR : i < P.minR) ? x : 0);
+    const r = ww.some(x => x > 0) ? BF.wpick(ww, rnd) : BF.wpick(w, rnd);
+    return { r, fails: r >= P.minR ? 0 : (fails || 0) + 1 };
+  },
+  /** Значение характеристики вещи */
+  itemStat(k, r, tier, roll, f, B) {
+    B = B || BAL; const I = B.items, v = I.stat[k] * I.m[r] * (1 + tier * I.tierStep) * roll * (f || 1);
+    return k === 'regen' ? Math.max(0.1, Math.round(v * 10) / 10) : Math.max(1, Math.round(v));
+  },
+  itemRoll(rnd, B) { B = B || BAL; const R = B.items.roll; return R[0] + rnd() * (R[1] - R[0]); },
+  /** Бюджет силы вещи: Σ stat/StatBase */
+  itemPower(st, B) { B = B || BAL; let v = 0; for (const k in st) v += st[k] / (B.items.stat[k] || 1); return v; },
+  itemBudget(r, tier, slotArmor, B) { B = B || BAL; const I = B.items; return I.m[r] * (1 + tier * I.tierStep) * (1 + (slotArmor ? I.armorHpF : 0) + I.extra[r] * I.extraF); },
+
+  /* ---------- боссы ---------- */
+  /** Ожидаемый DPS СРЕДНЕГО билда класса на этапе P (до защиты босса).
+      ExpDPS = Base_класса * ExpMeta[dl] * (1 + a * P)^b  — Base, a, b подбирает tests/fit.js по медиане симуляций. */
+  expectedDps(cls, P, dl, B) {
+    B = B || BAL; const G = B.growth || BAL_GROWTH, g = G.dps[cls] || G.dps.all;
+    return BF.num(g.base * B.hero.expMeta.dmg[dl] * Math.pow(1 + g.a * P, g.b), 30);
+  },
+  /** Ожидаемое макс. HP среднего героя класса: Base * ExpMetaHP[dl] * (1 + a*P) */
+  expectedHp(cls, P, dl, B) {
+    B = B || BAL; const G = B.growth || BAL_GROWTH, g = G.hp[cls] || G.hp.all;
+    return BF.num(g.base * B.hero.expMeta.hp[dl] * (1 + g.a * P), 150);
+  },
+  /** HP босса: ExpDPS * TTK * Uptime * (1 − Resist) */
+  bossHp(cls, P, dl, final, dark, B) {
+    B = B || BAL; const S = B.boss, ttk = (final ? S.ttkFinal : S.ttkGuard)[dl] * (dark ? S.darkTtkM : 1), res = (final ? S.resFinal : S.resGuard)[dl];
+    return BF.num(BF.expectedDps(cls, P, dl, B) * ttk * S.uptime * (1 - res), 500);
+  },
+  /** Обычный удар босса = max(база, доля ОЖИДАЕМОГО HP героя).
+      Финальный: база = BossDmg[k] * DiffDmg * finalDmgK * finalDmgLv * (1 + pDmg*P)
+      Страж:     база = MobDmg[k] * EnemyDmgMul(P) * guardDmgK                    */
+  bossDmg(cls, P, dl, final, dark, key, B) {
+    B = B || BAL; const S = B.boss, L = S.legacy, d = B.diffs[dl];
+    let base;
+    if (final) base = (S.dmg[key] || 18) * d.dmg * L.finalDmgK * L.finalDmgLv[dl] * (1 + S.pDmg * P);
+    else base = ((B.mobs[key] || {}).dmg || 12) * BF.enemyMul(P, dl, Math.floor(P / B.prog.stepsPerFloor) + 1, B).dmg * S.guardDmgK;
+    const frac = BF.expectedHp(cls, P, dl, B) * (final ? S.dmgFracFinal : S.dmgFracGuard)[dl];
+    return BF.num(Math.max(base, frac) * (dark ? S.darkDmgM : 1), 10);
+  },
+  bossCd(rage, fast, finalPhase, lv, eRage, B) {
+    B = B || BAL; const C = B.boss.cd;
+    let t = (rage ? C.rage : C.base) * (finalPhase ? C.finalM * (1 - C.finalPerLv * lv) : (fast ? C.fast : 1) * (1 - C.perLv * lv));
+    if (eRage) t *= C.rageM; return Math.max(0.25, t);
+  },
+
+  /* ---------- экономика ---------- */
+  shopP0(k, B) { B = B || BAL; const S = B.shop, g = S.goods[k]; if (!g) return 20; if (S.priceMode === 'legacy') return S.legacyP0[k] || 20; return Math.max(1, Math.round(g.ip * S.coinPerIP * (g.premium || 1))); },
+  shopPrice(k, floor, dl, bought, B) { B = B || BAL; const S = B.shop; return Math.round(BF.shopP0(k, B) * S.base * (1 + S.floorStep * (floor - 1)) * B.diffs[dl].shopM * (1 + S.repeatStep * (bought || 0))); },
+  coinConvert(c, win, rew, B) {
+    B = B || BAL; const C = B.economy.convert, cv = c <= C.soft ? c : C.soft + (c - C.soft) * C.softRate;
+    return Math.round(win ? cv * C.win + C.winBonus * rew : cv * C.loss);
+  },
+  runHeroXp(kills, floor, win, rew, B) { B = B || BAL; const X = B.economy.runXp; return Math.round(kills * X.kill * rew + (floor - (win ? 0 : 1)) * X.floor * rew + (win ? X.win * rew : 0)); },
+  runXpNeed(lvl, B) { B = B || BAL; return B.runXp.needBase + lvl * B.runXp.needPerLvl; },
+  mobXp(base, floor, tough, B) { B = B || BAL; return Math.ceil(base * (1 + floor * B.runXp.floorK) * (tough ? B.runXp.toughM : 1)); },
+
+  /* ---------- проверки ---------- */
+  /** Проверка конфига на математические ошибки и дисбаланс. → [{lvl:'error'|'warn'|'info', msg}] */
+  validate(B) {
+    B = B || BAL; const out = [], E = (lvl, msg) => out.push({ lvl, msg });
+    const bad = (v) => !Number.isFinite(v);
+    (function walk(o, path) {
+      for (const k in o) { const v = o[k], p = path ? path + '.' + k : k;
+        if (typeof v === 'number') { if (bad(v)) E('error', `${p}: значение не число (NaN/Infinity)`); }
+        else if (v && typeof v === 'object') walk(v, p); }
+    })(B, '');
+    const chkW = (w, name) => { if (!Array.isArray(w)) return; if (w.some(x => x < 0)) E('error', `${name}: отрицательный вес`); if (w.reduce((a, b) => a + b, 0) <= 0) E('error', `${name}: сумма весов = 0`); };
+    B.loot.bossLoot.forEach((w, i) => chkW(w, `Добыча босса, сложность ${i}`));
+    B.loot.chests.forEach(c => { chkW(c.w, `Сундук ${c.k}`); const P = c.pity; if (P) { if (P.hard <= P.soft) E('error', `Сундук ${c.k}: HardPity (${P.hard}) должен быть больше SoftPity (${P.soft})`); if (P.inc < 0) E('error', `Сундук ${c.k}: отрицательный шаг pity`); } });
+    chkW(B.upRarity.w, 'Редкость улучшений');
+    if (B.caps.drCap >= 0.95) E('error', 'Cap защиты ≥ 95%: герой станет почти бессмертным (EHP → ∞)');
+    if (B.caps.evadeCap > 0.75) E('warn', 'Cap уворота > 75%: высокий риск неуязвимых билдов');
+    if (B.caps.cdrCap > 0.8) E('warn', 'Сокращение перезарядки > 80%: умение почти без перезарядки');
+    if (B.enemy.hpB > 4.5) E('warn', `Показатель роста HP врагов ${B.enemy.hpB} > 4.5: слишком крутой рост к концу забега`);
+    const m0 = BF.enemyMul(0, 3, 1, B), m30 = BF.enemyMul(B.prog.stepsPerFloor * 5, 3, 6, B);
+    if (m30.hp / m0.hp > 40) E('warn', `HP врагов на Кошмаре растёт в ${(m30.hp / m0.hp).toFixed(1)} раз за забег (> 40)`);
+    if (m30.dmg / m0.dmg > 12) E('warn', `Урон врагов на Кошмаре растёт в ${(m30.dmg / m0.dmg).toFixed(1)} раз (> 12)`);
+    B.diffs.forEach((d, i) => { if (i && d.hp < B.diffs[i - 1].hp) E('warn', `Сложность ${i}: HP врагов меньше, чем на предыдущей`); if (i && d.rew < B.diffs[i - 1].rew) E('warn', `Сложность ${i}: награда меньше, чем на предыдущей`); });
+    // арбитраж: ожидаемая продажа вещи из сундука не должна окупать сундук
+    B.loot.chests.forEach(c => { const pr = BF.probs(c.w), ev = pr.reduce((a, p, i) => a + p * B.items.sell[i], 0); if (ev >= c.price * 0.8) E('error', `Арбитраж: сундук ${c.k} стоит ${c.price}, а вещь продаётся в среднем за ${ev.toFixed(0)}`); else if (ev >= c.price * 0.4) E('warn', `Сундук ${c.k}: продажа возвращает ${(ev / c.price * 100).toFixed(0)}% цены`); });
+    for (let i = 1; i < B.items.m.length; i++) if (B.items.m[i] < B.items.m[i - 1]) E('error', `Редкость ${B.items.names[i]} слабее предыдущей`);
+    for (let i = 1; i < B.items.sell.length; i++) if (B.items.sell[i] < B.items.sell[i - 1]) E('warn', `Цена продажи ${B.items.names[i]} ниже предыдущей редкости`);
+    for (const k in B.shop.goods) { const p = BF.shopP0(k, B); if (p <= 0) E('error', `Лавка: товар ${k} бесплатный`); }
+    if (B.economy.convert.win <= B.economy.convert.loss) E('warn', 'Обмен монет при победе не выгоднее, чем при гибели');
+    if (B.boss.uptime <= 0 || B.boss.uptime > 1) E('error', 'Uptime по боссу вне (0..1]');
+    B.boss.ttkFinal.forEach((t, i) => { if (t < B.boss.ttkGuard[i]) E('warn', `Сложность ${i}: финальный босс быстрее стража`); if (t > 150) E('warn', `TTK финального босса ${t} с > 150 с`); });
+    for (const k in B.mobs) { const m = B.mobs[k]; if (m.hp <= 0 || m.dmg < 0) E('error', `Враг ${k}: HP/урон ≤ 0`); }
+    for (const k in B.classes) { const c = B.classes[k]; if (c.rate <= 0) E('error', `Класс ${k}: интервал атаки ≤ 0`); }
+    const xpL = BF.heroXpTotal(30, B); if (xpL > 3e6) E('warn', `До 30 уровня героя нужно ${Math.round(xpL)} опыта: чрезмерный гринд`);
+    return out;
+  },
+};
+
+/* Коэффициенты ожидаемого роста силы среднего билда по P (подбираются
+   симуляцией: tests/fit-growth.js записывает результат сюда).
+   dps: ExpDPS(P) = Base * (1 + a*P)^b ; hp: ExpHP(P) = Base * (1 + a*P)            */
+const BAL_GROWTH = /*GROWTH-BEGIN*/{"dps":{"paladin":{"base":33.84,"a":0.028,"b":3.98},"sorc":{"base":48.41,"a":0.033,"b":3.98},"archer":{"base":40.9,"a":0.037,"b":3.98},"thief":{"base":41.5,"a":0.032,"b":3.98}},"hp":{"paladin":{"base":180,"a":0.005},"sorc":{"base":118,"a":0.007},"archer":{"base":135,"a":0.006},"thief":{"base":90,"a":0.0095}}}/*GROWTH-END*/;
+BAL_DEFAULT.growth = BAL_GROWTH; BAL.growth = clone(BAL_GROWTH);
+
+/* Конфиг «как было в v13.1» (до модели) — для сравнения в тестах и редакторе. */
+const BAL_LEGACY_PATCH = {
+  name: 'v13.1 (до модели)',
+  enemy: { mode: 'legacy' }, boss: { mode: 'legacy', adaptive: true, ttkGuard: [11, 13, 19, 23], ttkFinal: [30, 40, 65, 80], uptime: 1 }, threat: { mode: 'legacy' },
+  hero: { expMeta: { dmg: [1, 1.3, 1.55, 1.8], hp: [1, 1.15, 1.3, 1.45] }, xp: { softFrom: 999 } },
+  diffs: [{ hp: 1.1, dmg: 1.05 }, { hp: 1.3, dmg: 1.2 }, { hp: 1.45, dmg: 1.3 }, { hp: 1.85, dmg: 1.55 }],
+  caps: { drSoft: 0.6, drCap: 0.6, evadeSoft: 0.6, evadeCap: 0.6, blockSoft: 0.6, blockCap: 0.6, cdrCap: 1, aspCap: 99 },
+  shop: { priceMode: 'legacy' }, loot: { pityOn: false, dupReroll: 999 },
+};
+const API = {
+  BAL_DEFAULT, BAL_LEGACY_PATCH, BF, clone,
+  /** Собрать конфиг v13.1 */
+  legacy() { const L = API.merge(clone(BAL_DEFAULT), clone(BAL_LEGACY_PATCH)); L.diffs = BAL_DEFAULT.diffs.map((d, i) => Object.assign(clone(d), BAL_LEGACY_PATCH.diffs[i])); return L; },
+  get BAL() { return BAL; },
+  set BAL(v) { BAL = v; },
+  /** Загрузить конфиг (с подстановкой недостающих полей из стандартного) */
+  load(cfg) { BAL = API.merge(clone(BAL_DEFAULT), cfg || {}); return BAL; },
+  merge(dst, src) { for (const k in src) { if (src[k] && typeof src[k] === 'object' && !Array.isArray(src[k]) && dst[k] && typeof dst[k] === 'object' && !Array.isArray(dst[k])) API.merge(dst[k], src[k]); else dst[k] = src[k]; } return dst; },
+};
+if (typeof module !== 'undefined' && module.exports) module.exports = API;
+root.BALANCE = API; root.BF = BF;
+Object.defineProperty(root, 'BAL', { get() { return BAL; }, configurable: true });
+})(typeof globalThis !== 'undefined' ? globalThis : this);
+
+/*BALANCE-END*/</script>
 <script>
 // ===================== ДАННЫЕ =====================
+// Все числа баланса — в BAL (balance.js, вставлен выше). Здесь только данные отображения и логика.
+const PR=(id,k)=>BF.pr(id,k),V=(id,i)=>BF.uv(id,i||0),VC=(id,i)=>(((BAL.upgrades[id]||BAL.artifacts[id]||{}).fx||[])[i||0]||[])[3],PC=v=>Math.round(v*100);
+const HK={addDmg:(p,x)=>addDmg(p,x),addAsp:(p,x)=>addAsp(p,x),heal:v=>heal(v)};
+const UPF=id=>(p,m)=>BF.applyFx(p,BF.upFx(id),m,HK),ARF=id=>p=>BF.applyFx(p,(BAL.artifacts[id]||{}).fx||[],1,HK);
 const CLASSES={
-  paladin:{n:'Паладин Целест',e:'🛡️',col:'#b8902a',hp:180,spd:145,dmg:18,rate:.44,range:58,kind:'melee',block:.15,sk:'Щит веры',ske:'🛡️',skd:'3 с щита: урон −80%, снаряды разбиваются, в конце удар щитом с оглушением',cd:7,d:'Меч и щит, 15% шанс заблокировать удар'},
-  sorc:{n:'Волшебница',e:'🔮',col:'#7a4fd6',hp:118,spd:150,dmg:17,rate:.48,range:300,kind:'shot',ps:360,pr:7,sk:'Стихийная нова',ske:'🔥',skd:'Нова текущей стихией, затем смена: огонь → лёд → молния',cd:5.5,d:'Огонь поджигает, лёд замораживает, молния бьёт цепью'},
-  archer:{n:'Лучник',e:'🏹',col:'#3f8a4a',hp:135,spd:160,dmg:13.5,rate:.42,range:300,kind:'shot',ps:620,pr:4,pc:'#f4e3b5',pierce:0,crit:.08,sk:'Залп',ske:'🎯',skd:'7 стрел веером, каждая пробивает 3 врагов',cd:4.5,d:'Дальние стрелы пробивают врагов, +15% крита по слабым местам'},
-  thief:{n:'Грабитель',e:'🗡️',col:'#3a3f55',hp:90,spd:180,dmg:7.3,rate:.22,range:250,kind:'shot',ps:540,pr:4,pc:'#cfe8c0',sk:'Ядовитый веер',ske:'🌪️',skd:'Рывок и веер из 7 кинжалов с двойным ядом',cd:4,d:'Отравленные кинжалы, яд копится на враге'},
+  paladin:{n:'Паладин Целест',e:'🛡️',col:'#b8902a',kind:'melee',sk:'Щит веры',ske:'🛡️',skd:'3 с щита: урон −80%, снаряды разбиваются, в конце удар щитом с оглушением',d:'Меч и щит, 15% шанс заблокировать удар'},
+  sorc:{n:'Волшебница',e:'🔮',col:'#7a4fd6',kind:'shot',ps:360,pr:7,sk:'Стихийная нова',ske:'🔥',skd:'Нова текущей стихией, затем смена: огонь → лёд → молния',d:'Огонь поджигает, лёд замораживает, молния бьёт цепью'},
+  archer:{n:'Лучник',e:'🏹',col:'#3f8a4a',kind:'shot',ps:620,pr:4,pc:'#f4e3b5',sk:'Залп',ske:'🎯',skd:'7 стрел веером, каждая пробивает 3 врагов',d:'Дальние стрелы пробивают врагов, +15% крита по слабым местам'},
+  thief:{n:'Грабитель',e:'🗡️',col:'#3a3f55',kind:'shot',ps:540,pr:4,pc:'#cfe8c0',sk:'Ядовитый веер',ske:'🌪️',skd:'Рывок и веер из 7 кинжалов с двойным ядом',d:'Отравленные кинжалы, яд копится на враге'},
 };
+for(const k in CLASSES)for(const f of ['hp','spd','dmg','rate','range','block','crit','cd','pierce'])if(BAL.classes[k][f]!=null)CLASSES[k][f]=BAL.classes[k][f];
 const ELEM=[{k:'fire',e:'🔥',n:'Огонь',c:'#ff8a3d'},{k:'ice',e:'❄️',n:'Лёд',c:'#8fd8ff'},{k:'bolt',e:'⚡',n:'Молния',c:'#fff36b'}];
 const DARKW={tier:9,grade:'#4a1a8a',n:'Тёмный мир',e:'🕳️',mobs:['dgnome','darcher','dmage','infernal','drake','cwolf'],boss:'voidking',floor:'#140c1c',wall:'#2a1a3a',moss:'#6a2aaa',dark:.9};
 const MOBS={
-  slime: {n:'Слизень',hp:34,dmg:11,spd:62, ai:'chase', r:13,xp:2,col:'#5fc44a'},
-  bat:   {n:'Нетопырь',hp:17,dmg:8, spd:138,ai:'erratic',r:10,xp:1,col:'#5a3f7a'},
-  skel:  {n:'Скелет-лучник',hp:30,dmg:11,spd:60, ai:'shoot', r:12,xp:3,col:'#e9e3cf'},
-  ghost: {n:'Призрак',hp:34,dmg:11,spd:86, ai:'float', r:12,xp:3,col:'#cfe3ff'},
-  spider:{n:'Паук',hp:28,dmg:11,spd:70, ai:'leap',  r:11,xp:3,col:'#3a2626',fx:'poison'},
-  orc:   {n:'Орк',hp:85,dmg:18,spd:62, ai:'charge',r:15,xp:5,col:'#5d8a3a',fx:'bleed'},
-  eye:   {n:'Глаз бездны',hp:46,dmg:12,spd:46, ai:'shoot3',r:13,xp:4,col:'#c0392b'},
-  lavabat:{n:'Лавовая мышь',hp:18,dmg:8,spd:140,ai:'erratic',r:10,xp:2,col:'#d9481f',draw:'bat',fx:'burn'},
-  fireslime:{n:'Огненный слизень',hp:40,dmg:11,spd:55,ai:'chase',r:13,xp:3,col:'#ff7a1a',draw:'slime',fx:'burn'},
-  imp:   {n:'Бес',hp:36,dmg:12,spd:105,ai:'feint',r:11,xp:3,col:'#c0392b',fx:'burn'},
-  iceskel:{n:'Ледяной скелет',hp:26,dmg:10,spd:62,ai:'shoot',r:12,xp:3,col:'#cfe9ff',draw:'skel',tint:'#5ac8ff',fx:'cold',dodge:.35,bcol:'#8fd8ff'},
-  aknight:{n:'Рыцарь в доспехах',hp:58,dmg:14,spd:58,ai:'charge',r:14,xp:5,col:'#9aa4b0',draw:'orc',armor:55,fx:'bleed'},
-  rskel:{n:'Неупокоенный скелет',hp:26,dmg:11,spd:60,ai:'shoot',r:12,xp:3,col:'#e9e3cf',draw:'skel',revive:1},
-  firemage:{n:'Огненный колдун',hp:40,dmg:12,spd:50,ai:'caster',r:13,xp:4,col:'#ff7a1a',draw:'orc',fx:'burn',el:'burn'},
-  cwolf:{n:'Осквернённый волк',hp:40,dmg:11,spd:120,ai:'charge',r:13,xp:4,col:'#8a4ad8',draw:'orc',fx:'chaos'},
-  carcher:{n:'Лучник скверны',hp:30,dmg:12,spd:65,ai:'shoot',r:12,xp:4,col:'#b26bff',draw:'orc',fx:'chaos',blink:1,bcol:'#c77dff'},
-  ent:{n:'Лесной дух скверны',hp:72,dmg:14,spd:45,ai:'caster',r:15,xp:5,col:'#5a8a9a',draw:'orc',fx:'chaos',el:'root'},
-  infernal:{n:'Инфернал',hp:80,dmg:19,spd:58,ai:'chase',r:15,xp:6,col:'#5a2a8a',draw:'orc',fx:'chaos',armor:30},
-  dgnome:{n:'Тёмный гном',hp:44,dmg:14,spd:92,ai:'chase',r:12,xp:4,col:'#3a2a4a',draw:'orc',fx:'dark'},
-  darcher:{n:'Лучник тьмы',hp:32,dmg:13,spd:65,ai:'shoot',r:12,xp:4,col:'#6a5a8a',draw:'orc',fx:'dark',blink:1,bcol:'#7a5aff'},
-  dmage:{n:'Маг тьмы',hp:42,dmg:13,spd:50,ai:'caster',r:13,xp:5,col:'#2a8a6a',draw:'orc',fx:'dark',el:'mix'},
-  drake:{n:'Драконоид',hp:75,dmg:20,spd:80,ai:'charge',r:14,xp:6,col:'#5a8a3a',draw:'orc',armor:50,fx:'burn'},
-  iceknight:{n:'Ледяной мечник',hp:55,dmg:15,spd:55,ai:'chase',r:14,xp:5,col:'#7fa8c9',armor:60,fx:'cold'},
+  slime: {n:'Слизень',ai:'chase', r:13,col:'#5fc44a'},
+  bat:   {n:'Нетопырь',ai:'erratic',r:10,col:'#5a3f7a'},
+  skel:  {n:'Скелет-лучник',ai:'shoot', r:12,col:'#e9e3cf'},
+  ghost: {n:'Призрак',ai:'float', r:12,col:'#cfe3ff'},
+  spider:{n:'Паук',ai:'leap',  r:11,col:'#3a2626',fx:'poison'},
+  orc:   {n:'Орк',ai:'charge',r:15,col:'#5d8a3a',fx:'bleed'},
+  eye:   {n:'Глаз бездны',ai:'shoot3',r:13,col:'#c0392b'},
+  lavabat:{n:'Лавовая мышь',ai:'erratic',r:10,col:'#d9481f',draw:'bat',fx:'burn'},
+  fireslime:{n:'Огненный слизень',ai:'chase',r:13,col:'#ff7a1a',draw:'slime',fx:'burn'},
+  imp:   {n:'Бес',ai:'feint',r:11,col:'#c0392b',fx:'burn'},
+  iceskel:{n:'Ледяной скелет',ai:'shoot',r:12,col:'#cfe9ff',draw:'skel',tint:'#5ac8ff',fx:'cold',bcol:'#8fd8ff'},
+  aknight:{n:'Рыцарь в доспехах',ai:'charge',r:14,col:'#9aa4b0',draw:'orc',fx:'bleed'},
+  rskel:{n:'Неупокоенный скелет',ai:'shoot',r:12,col:'#e9e3cf',draw:'skel',revive:1},
+  firemage:{n:'Огненный колдун',ai:'caster',r:13,col:'#ff7a1a',draw:'orc',fx:'burn',el:'burn'},
+  cwolf:{n:'Осквернённый волк',ai:'charge',r:13,col:'#8a4ad8',draw:'orc',fx:'chaos'},
+  carcher:{n:'Лучник скверны',ai:'shoot',r:12,col:'#b26bff',draw:'orc',fx:'chaos',blink:1,bcol:'#c77dff'},
+  ent:{n:'Лесной дух скверны',ai:'caster',r:15,col:'#5a8a9a',draw:'orc',fx:'chaos',el:'root'},
+  infernal:{n:'Инфернал',ai:'chase',r:15,col:'#5a2a8a',draw:'orc',fx:'chaos',armor:30},
+  dgnome:{n:'Тёмный гном',ai:'chase',r:12,col:'#3a2a4a',draw:'orc',fx:'dark'},
+  darcher:{n:'Лучник тьмы',ai:'shoot',r:12,col:'#6a5a8a',draw:'orc',fx:'dark',blink:1,bcol:'#7a5aff'},
+  dmage:{n:'Маг тьмы',ai:'caster',r:13,col:'#2a8a6a',draw:'orc',fx:'dark',el:'mix'},
+  drake:{n:'Драконоид',ai:'charge',r:14,col:'#5a8a3a',draw:'orc',fx:'burn'},
+  iceknight:{n:'Ледяной мечник',ai:'chase',r:14,col:'#7fa8c9',fx:'cold'},
 };
+for(const k in MOBS)Object.assign(MOBS[k],BAL.mobs[k]);
 const FEATH={burn:'#ff3b1f',cold:'#5ac8ff',poison:'#5fe03a',bleed:'#b0102a',slow:'#c9a2ff',chaos:'#b26bff',dark:'#4a2a7a'};
 const ELC={burn:'#ff7a1a',cold:'#8fd8ff',poison:'#7be35b'},ELN={burn:'Огненный',cold:'Ледяной',poison:'Ядовитый'};
 const BOSSES={
-  slimeKing:{n:'Король слизней',draw:'slime',col:'#3fb34a',hp:460,dmg:13,spd:58,r:36,phases:[{pats:['radial','summon','fan']},{at:.6,pats:['slimerain','radial','charge','fan','shotgun','summon','spiral']},{at:.25,pats:['slimerain','chain3','pulse','slimerain','cage','spiral'],fast:1}]},
-  lich:{n:'Король-лич',draw:'skel',col:'#d8c8ff',tint:'#b26bff',hp:560,dmg:14,spd:52,r:36,fx:'cold',phases:[{pats:['bonewall','summon','radial','teleport']},{at:.6,pats:['beam','bonewall','teleport','summon','pulse','radial']},{at:.25,pats:['beam2','bonewall','teleport','cross','summon','cage'],fast:1}]},
-  icequeen:{n:'Ледяная королева',draw:'ghost',col:'#bfe8ff',tint:'#8fd8ff',hp:800,dmg:15,spd:60,r:36,fx:'cold',phases:[{pats:['blizzard','stomp','spiral','teleport']},{at:.6,pats:['blizzard','beam','shout','shotgun','spiral','teleport'],cold:1},{at:.25,pats:['blizzard','beam2','cage','pulse','teleport','cross'],cold:1,fast:1}]},
-  impmother:{n:'Матерь бесов',draw:'imp',col:'#c0392b',hp:1000,dmg:17,spd:70,r:38,fx:'burn',phases:[{pats:['meteor','teleport','summon','fireball']},{at:.55,pats:['meteor','meteor','teleport','triple','summon']},{at:.25,pats:['meteor','beam2','teleport','cage','shotgun','pulse'],fast:1}]},
-  abysseye:{n:'Око бездны',draw:'eye',col:'#c0392b',hp:1450,dmg:19,spd:40,r:40,fx:'poison',phases:[{pats:['beam','spiral','radial']},{at:.6,pats:['beam2','summon','spiral','meteor']},{at:.3,pats:['beam2','cage','spiral','cross','pulse','teleport'],fast:1}]},
-  giant:{n:'Ледяной великан',draw:'giant',col:'#a9c6dc',hp:760,dmg:15,spd:50,r:40,fx:'cold',phases:[{pats:['swing','stomp','shout','swing']},{at:.6,pats:['throw','blizzard','swing','shout','stomp','shotgun','throw'],cold:1},{at:.25,pats:['chain3','blizzard','cage','shout','pulse','throw'],cold:1,fast:1}]},
-  cerberus:{n:'Цербер',draw:'cerberus',col:'#5a2a22',hp:1000,dmg:17,spd:66,r:40,fx:'burn',phases:[{pats:['fireball','charge','fireball','tail']},{at:.55,pats:['triple','meteor','charge','tail','triple','meteor','fireball']},{at:.25,pats:['triple','chain3','tail','cage','meteor','cross'],fast:1}]},
-  demon:{n:'Демон бездны',draw:'orc',col:'#b0302b',hp:1500,dmg:20,spd:62,r:38,fx:'burn',phases:[{pats:['charge','radial','fan']},{at:.6,pats:['charge','beam','spiral','fan','summon','beam']},{at:.25,pats:['spiral','chain3','beam2','pulse','cross','cage'],fast:1}]},
+  slimeKing:{n:'Король слизней',draw:'slime',col:'#3fb34a',spd:58,r:36,phases:[{pats:['radial','summon','fan']},{at:.6,pats:['slimerain','radial','charge','fan','shotgun','summon','spiral']},{at:.25,pats:['slimerain','chain3','pulse','slimerain','cage','spiral'],fast:1}]},
+  lich:{n:'Король-лич',draw:'skel',col:'#d8c8ff',tint:'#b26bff',spd:52,r:36,fx:'cold',phases:[{pats:['bonewall','summon','radial','teleport']},{at:.6,pats:['beam','bonewall','teleport','summon','pulse','radial']},{at:.25,pats:['beam2','bonewall','teleport','cross','summon','cage'],fast:1}]},
+  icequeen:{n:'Ледяная королева',draw:'ghost',col:'#bfe8ff',tint:'#8fd8ff',spd:60,r:36,fx:'cold',phases:[{pats:['blizzard','stomp','spiral','teleport']},{at:.6,pats:['blizzard','beam','shout','shotgun','spiral','teleport'],cold:1},{at:.25,pats:['blizzard','beam2','cage','pulse','teleport','cross'],cold:1,fast:1}]},
+  impmother:{n:'Матерь бесов',draw:'imp',col:'#c0392b',spd:70,r:38,fx:'burn',phases:[{pats:['meteor','teleport','summon','fireball']},{at:.55,pats:['meteor','meteor','teleport','triple','summon']},{at:.25,pats:['meteor','beam2','teleport','cage','shotgun','pulse'],fast:1}]},
+  abysseye:{n:'Око бездны',draw:'eye',col:'#c0392b',spd:40,r:40,fx:'poison',phases:[{pats:['beam','spiral','radial']},{at:.6,pats:['beam2','summon','spiral','meteor']},{at:.3,pats:['beam2','cage','spiral','cross','pulse','teleport'],fast:1}]},
+  giant:{n:'Ледяной великан',draw:'giant',col:'#a9c6dc',spd:50,r:40,fx:'cold',phases:[{pats:['swing','stomp','shout','swing']},{at:.6,pats:['throw','blizzard','swing','shout','stomp','shotgun','throw'],cold:1},{at:.25,pats:['chain3','blizzard','cage','shout','pulse','throw'],cold:1,fast:1}]},
+  cerberus:{n:'Цербер',draw:'cerberus',col:'#5a2a22',spd:66,r:40,fx:'burn',phases:[{pats:['fireball','charge','fireball','tail']},{at:.55,pats:['triple','meteor','charge','tail','triple','meteor','fireball']},{at:.25,pats:['triple','chain3','tail','cage','meteor','cross'],fast:1}]},
+  demon:{n:'Демон бездны',draw:'orc',col:'#b0302b',spd:62,r:38,fx:'burn',phases:[{pats:['charge','radial','fan']},{at:.6,pats:['charge','beam','spiral','fan','summon','beam']},{at:.25,pats:['spiral','chain3','beam2','pulse','cross','cage'],fast:1}]},
 };
 const BOSSES2={
-  togrid:{n:'Тогрид',draw:'orc',col:'#c06a4a',hp:700,dmg:18,spd:62,r:38,fx:'bleed',armorK:.35,hardArm:1,phases:[{pats:['swing','charge','bombs','stomp','shotgun']},{at:.6,pats:['charge','chain3','swing','bombs','shout','shotgun']},{at:.3,pats:['chain3','charge','cross','bombs','pulse','swing'],fast:1}]},
-  blightblade:{n:'Мечник скверны',draw:'orc',col:'#8a4ad8',hp:900,dmg:18,spd:72,r:36,fx:'chaos',armorK:.25,phases:[{pats:['swing','charge','shotgun','chain3']},{at:.6,pats:['swing','chain3','charge','cross','pulse','teleport'],dodge:.2},{at:.3,pats:['chain3','swing','charge','cage','cross','teleport'],dodge:.3,fast:1}]},
-  blightmage:{n:'Колдун скверны',draw:'orc',col:'#a06bff',hp:850,dmg:16,spd:55,r:34,fx:'chaos',phases:[{pats:['summon','homing','radial','teleport']},{at:.6,pats:['summon','beam','homing','meteor','teleport','wall']},{at:.3,pats:['summon','beam2','cage','homing','teleport','pulse'],fast:1}]},
-  darklord:{n:'Владыка тьмы',draw:'orc',col:'#7a5aff',hp:1100,dmg:19,spd:58,r:38,fx:'dark',phases:[{pats:['darkpulse','beam','homing','teleport']},{at:.6,pats:['darkpulse','beam2','summon','cross','teleport','wall']},{at:.3,pats:['darkpulse','beam2','cage','chain3','teleport','pulse'],fast:1}]},
-  mirror:{n:'Тёмное зеркало',draw:'orc',col:'#6a4a9a',hp:1000,dmg:17,spd:90,r:30,fx:'dark',phases:[{pats:['mimic','charge','mimic','homing']},{at:.6,pats:['mimic','charge','mimic','homing','teleport']},{at:.3,pats:['mimic','charge','cross','mimic','teleport','cage'],fast:1}]}};
-BOSSES2.voidking={n:'Бездушный король',draw:'orc',col:'#8a2aff',hp:1700,dmg:24,spd:70,r:40,fx:'dark',phases:[{pats:['rift','grid','blackhole','gravity','teleport']},{at:.6,pats:['rift','clones','grid','blackhole','gravity','darkpulse']},{at:.3,pats:['rift','grid','gravity','blackhole','clones','cage','darkpulse'],fast:1}]};
-Object.assign(BOSSES,BOSSES2);
+  togrid:{n:'Тогрид',draw:'orc',col:'#c06a4a',spd:62,r:38,fx:'bleed',armorK:.35,hardArm:1,phases:[{pats:['swing','charge','bombs','stomp','shotgun']},{at:.6,pats:['charge','chain3','swing','bombs','shout','shotgun']},{at:.3,pats:['chain3','charge','cross','bombs','pulse','swing'],fast:1}]},
+  blightblade:{n:'Мечник скверны',draw:'orc',col:'#8a4ad8',spd:72,r:36,fx:'chaos',armorK:.25,phases:[{pats:['swing','charge','shotgun','chain3']},{at:.6,pats:['swing','chain3','charge','cross','pulse','teleport'],dodge:.2},{at:.3,pats:['chain3','swing','charge','cage','cross','teleport'],dodge:.3,fast:1}]},
+  blightmage:{n:'Колдун скверны',draw:'orc',col:'#a06bff',spd:55,r:34,fx:'chaos',phases:[{pats:['summon','homing','radial','teleport']},{at:.6,pats:['summon','beam','homing','meteor','teleport','wall']},{at:.3,pats:['summon','beam2','cage','homing','teleport','pulse'],fast:1}]},
+  darklord:{n:'Владыка тьмы',draw:'orc',col:'#7a5aff',spd:58,r:38,fx:'dark',phases:[{pats:['darkpulse','beam','homing','teleport']},{at:.6,pats:['darkpulse','beam2','summon','cross','teleport','wall']},{at:.3,pats:['darkpulse','beam2','cage','chain3','teleport','pulse'],fast:1}]},
+  mirror:{n:'Тёмное зеркало',draw:'orc',col:'#6a4a9a',spd:90,r:30,fx:'dark',phases:[{pats:['mimic','charge','mimic','homing']},{at:.6,pats:['mimic','charge','mimic','homing','teleport']},{at:.3,pats:['mimic','charge','cross','mimic','teleport','cage'],fast:1}]}};
+BOSSES2.voidking={n:'Бездушный король',draw:'orc',col:'#8a2aff',spd:70,r:40,fx:'dark',phases:[{pats:['rift','grid','blackhole','gravity','teleport']},{at:.6,pats:['rift','clones','grid','blackhole','gravity','darkpulse']},{at:.3,pats:['rift','grid','gravity','blackhole','clones','cage','darkpulse'],fast:1}]};
+Object.assign(BOSSES,BOSSES2);for(const k in BOSSES){BOSSES[k].hp=BAL.boss.hp[k];BOSSES[k].dmg=BAL.boss.dmg[k]}
 const BOSS_ART={voidking:'voidheart',giant:'giantheart',cerberus:'cerbfang',slimeKing:'slimecrown',demon:'demonhorn',lich:'lichphyl',icequeen:'icecrown',impmother:'impheart',abysseye:'abyssgaze'};
 const BOSS_ALT={slimeKing:['lich'],giant:['icequeen'],cerberus:['impmother'],demon:['abysseye'],blightblade:['blightmage'],darklord:['mirror']};
 const DIFFS=[
-  {n:'Лёгкая',e:'🟢',dc:'#4cd97b',floors:3,hp:1.1,dmg:1.05,cnt:1.15,rew:1,fs:1,lv:0,d:'Обычные атаки монстров. Миры: катакомбы и пещеры.'},
-  {n:'Нормальная',e:'🔵',dc:'#4da3ff',floors:4,hp:1.3,dmg:1.2,cnt:1.15,rew:1.8,fs:1.15,lv:1,d:'Монстры получают новые атаки, 15% стихийных монстров.'},
-  {n:'Тяжёлая',e:'🟠',dc:'#ffc23d',floors:5,hp:1.45,dmg:1.3,cnt:1.2,rew:2.8,fs:1.25,lv:2,d:'Рикошеты, паутина, раскол слизней, 30% стихийных монстров.'},
-  {n:'Кошмар',e:'🔴',dc:'#ff4d5e',floors:6,hp:1.85,dmg:1.55,cnt:1.15,rew:4.5,fs:1.4,lv:3,d:'Все атаки монстров, 45% стихийных монстров. Любые миры с первого этажа.'}];
+  {n:'Лёгкая',e:'🟢',dc:'#4cd97b',d:'Обычные атаки монстров. Миры: катакомбы и пещеры.'},
+  {n:'Нормальная',e:'🔵',dc:'#4da3ff',d:'Монстры получают новые атаки, 15% стихийных монстров.'},
+  {n:'Тяжёлая',e:'🟠',dc:'#ffc23d',d:'Рикошеты, паутина, раскол слизней, 30% стихийных монстров.'},
+  {n:'Кошмар',e:'🔴',dc:'#ff4d5e',d:'Все атаки монстров, 45% стихийных монстров. Любые миры с первого этажа.'}];
+DIFFS.forEach((d,i)=>{Object.assign(d,BAL.diffs[i]);d.fs=d.growth});
 function pickBiome(){const lv=G.dif.lv,f=G.floor,cap=Math.min(3,lv+f-1+(lv>=3?3:0)),av=BIOMES.map((b,i)=>i).filter(i=>BIOMES[i].tier<=cap&&i!==G.bio);return av.length?pick(av):(G.bio||0)}
 const BIOMES=[
-  {tier:0,grade:'#6a8ab0',n:'Сырые катакомбы',e:'🕳️',diff:'Легко',dc:'#4cd97b',floors:3,hp:1.25,dmg:1.2,cnt:1.15,rew:1,mobs:['slime','bat','skel','spider'],boss:'slimeKing',floor:'#3a3640',wall:'#5a5363',moss:'#3f6b3a',dark:.8},
-  {tier:1,grade:'#8fd0ff',n:'Ледяные пещеры',e:'🧊',diff:'Нормально',dc:'#4da3ff',floors:4,hp:1.4,dmg:1.3,cnt:1.2,fs:1.5,rew:1.8,mobs:['iceskel','bat','iceknight','slime'],boss:'giant',floor:'#3c4a5c',wall:'#6f8aa6',moss:'#cfe9ff',dark:.78},
-  {tier:2,grade:'#ff7a2a',n:'Огненные недра',e:'🌋',diff:'Тяжело',dc:'#ffc23d',floors:5,hp:2.1,dmg:1.8,cnt:1.25,fs:1.5,rew:2.8,mobs:['fireslime','lavabat','imp','skel'],boss:'cerberus',floor:'#3b2a24',wall:'#6a3a2a',moss:'#ff5a1a',dark:.8},
-  {tier:2,grade:'#c9a86a',n:'Замок ловушек',e:'🏰',diff:'Нормально',dc:'#4da3ff',floors:4,hp:1.45,dmg:1.35,cnt:1.15,fs:1.5,rew:1.8,mobs:['bat','rskel','firemage','aknight'],boss:'togrid',floor:'#3a3532',wall:'#6b6258',moss:'#8a7a5a',dark:.8,traps:1},
-  {tier:2,grade:'#9a5ad8',n:'Мир скверны',e:'☣️',diff:'Тяжело',dc:'#ffc23d',floors:5,hp:2.1,dmg:1.8,cnt:1.2,fs:1.5,rew:2.8,mobs:['cwolf','carcher','ent','infernal'],boss:'blightblade',floor:'#2e2a38',wall:'#4a3a5a',moss:'#8a4ad8',dark:.82},
-  {tier:3,grade:'#5a4a8a',n:'Царство тьмы',e:'🌘',diff:'Кошмар',dc:'#ff4d5e',floors:6,hp:2.35,dmg:1.9,cnt:1.2,fs:1.5,rew:4.5,mobs:['darcher','dgnome','dmage','drake'],boss:'darklord',floor:'#1e1a26',wall:'#3a3046',moss:'#5a3a8a',dark:.93},
-  {tier:3,grade:'#a04ad8',n:'Бездна',e:'🌑',diff:'Кошмар',dc:'#ff4d5e',floors:6,hp:2.3,dmg:1.85,cnt:1.2,fs:1.5,rew:4.5,mobs:['eye','imp','iceknight','orc','ghost','spider'],boss:'demon',floor:'#3b2626',wall:'#6a3030',moss:'#7a3a1a',dark:.86},
+  {tier:0,grade:'#6a8ab0',n:'Сырые катакомбы',e:'🕳️',diff:'Легко',dc:'#4cd97b',mobs:['slime','bat','skel','spider'],boss:'slimeKing',floor:'#3a3640',wall:'#5a5363',moss:'#3f6b3a',dark:.8},
+  {tier:1,grade:'#8fd0ff',n:'Ледяные пещеры',e:'🧊',diff:'Нормально',dc:'#4da3ff',mobs:['iceskel','bat','iceknight','slime'],boss:'giant',floor:'#3c4a5c',wall:'#6f8aa6',moss:'#cfe9ff',dark:.78},
+  {tier:2,grade:'#ff7a2a',n:'Огненные недра',e:'🌋',diff:'Тяжело',dc:'#ffc23d',mobs:['fireslime','lavabat','imp','skel'],boss:'cerberus',floor:'#3b2a24',wall:'#6a3a2a',moss:'#ff5a1a',dark:.8},
+  {tier:2,grade:'#c9a86a',n:'Замок ловушек',e:'🏰',diff:'Нормально',dc:'#4da3ff',mobs:['bat','rskel','firemage','aknight'],boss:'togrid',floor:'#3a3532',wall:'#6b6258',moss:'#8a7a5a',dark:.8,traps:1},
+  {tier:2,grade:'#9a5ad8',n:'Мир скверны',e:'☣️',diff:'Тяжело',dc:'#ffc23d',mobs:['cwolf','carcher','ent','infernal'],boss:'blightblade',floor:'#2e2a38',wall:'#4a3a5a',moss:'#8a4ad8',dark:.82},
+  {tier:3,grade:'#5a4a8a',n:'Царство тьмы',e:'🌘',diff:'Кошмар',dc:'#ff4d5e',mobs:['darcher','dgnome','dmage','drake'],boss:'darklord',floor:'#1e1a26',wall:'#3a3046',moss:'#5a3a8a',dark:.93},
+  {tier:3,grade:'#a04ad8',n:'Бездна',e:'🌑',diff:'Кошмар',dc:'#ff4d5e',mobs:['eye','imp','iceknight','orc','ghost','spider'],boss:'demon',floor:'#3b2626',wall:'#6a3030',moss:'#7a3a1a',dark:.86},
 ];
-const UR=[{n:'Обычное',c:'#b8b2c4',m:1},{n:'Необычное',c:'#4cd97b',m:1.3},{n:'Редкое',c:'#4da3ff',m:1.65},{n:'Эпическое',c:'#b26bff',m:2.1},{n:'Легендарное',c:'#ff9b2e',m:2.8}],UPW=[58,26,11,4,1];
+const UR=[{n:'Обычное',c:'#b8b2c4'},{n:'Необычное',c:'#4cd97b'},{n:'Редкое',c:'#4da3ff'},{n:'Эпическое',c:'#b26bff'},{n:'Легендарное',c:'#ff9b2e'}];UR.forEach((u,i)=>u.m=BAL.upRarity.m[i]);const UPW=BAL.upRarity.w;
 const RN_=Math.round,P1=v=>Math.round(v*10)/10,MU=m=>m>=2?2:1;
 const UPGRADES=[
-  {id:'dmg',e:'🗡️',n:'Острое оружие',max:6,d:m=>`+${RN_(20*m)}% урона`,f:(p,m)=>addDmg(p,.2*m)},
-  {id:'rate',e:'⚡',n:'Ярость',max:5,d:m=>`+${RN_(15*m)}% скорость атаки`,f:(p,m)=>addAsp(p,.15*m)},
-  {id:'hp',e:'❤️',n:'Крепость',max:6,d:m=>`+${RN_(20*m)} к макс. здоровью и лечение`,f:(p,m)=>{p.max+=RN_(20*m);heal(RN_(20*m))}},
-  {id:'spd',e:'👟',n:'Лёгкие ноги',max:3,d:m=>`+${RN_(10*m)}% скорость бега`,f:(p,m)=>p.spd*=1+.1*m},
-  {id:'crit',e:'💥',n:'Меткость',max:4,d:m=>`+${RN_(8*m)}% шанс крита`,f:(p,m)=>p.crit+=.08*m},
-  {id:'life',e:'🩸',n:'Вампиризм',max:4,d:m=>`+${RN_(m)} HP за попадание (не больше ${RN_(2*m)} HP в секунду)`,f:(p,m)=>p.life+=RN_(m)},
-  {id:'cd',e:'⏳',n:'Концентрация',max:3,d:m=>`Умение перезаряжается на ${RN_(Math.min(50,20*m))}% быстрее`,f:(p,m)=>p.cdm*=1-Math.min(.5,.2*m)},
-  {id:'armor',e:'🧥',n:'Толстая кожа',d:m=>`−${RN_(8*m)}% получаемого урона`,max:4,f:(p,m)=>p.dr=(p.dr||0)+.08*m},
-  {id:'regen',e:'🌱',n:'Регенерация',max:4,d:m=>`+${P1(.6*m)} HP в секунду`,f:(p,m)=>p.regen=(p.regen||0)+.6*m},
-  {id:'xp',e:'📖',n:'Учёность',max:3,d:m=>`+${RN_(25*m)}% опыта с монстров`,f:(p,m)=>p.xpM=(p.xpM||1)+.25*m},
-  {id:'greed',e:'🥩',n:'Бережливость',max:2,d:m=>`+${RN_(30*m)}% монет с монстров`,f:(p,m)=>p.ckM=(p.ckM||1)+.3*m},
-  {id:'resist',e:'🛡️',n:'Закалка',d:m=>`+${RN_(15*m)}% ко всем сопротивлениям эффектам`,max:3,f:(p,m)=>p.res.all=(p.res.all||0)+.15*m},
-  {id:'ult',e:'✨',n:'Мощь умения',max:4,d:m=>`Умение сильнее на ${RN_(25*m)}%`,f:(p,m)=>p.ultM*=1+.25*m},
-  {id:'exec',e:'🪓',n:'Добивание',d:m=>`+${RN_(40*m)}% урона по врагам с HP ниже 30%`,max:3,f:(p,m)=>p.exec=(p.exec||0)+.4*m},
-  {id:'bossd',e:'👹',n:'Охотник на чудовищ',d:m=>`+${RN_(20*m)}% урона по боссам и минибоссам`,max:3,f:(p,m)=>p.bossD=(p.bossD||0)+.2*m},
-  {id:'first',e:'⚔️',n:'Первый удар',d:m=>`+${RN_(60*m)}% урона по врагам с полным здоровьем`,max:2,f:(p,m)=>p.first=(p.first||0)+.6*m},
-  {id:'rheal',e:'🍞',n:'Привал',d:m=>`После зачистки комнаты лечит ${RN_(8*m)}% здоровья`,max:3,f:(p,m)=>p.roomHeal=(p.roomHeal||0)+.08*m},
-  {id:'luck',e:'🌟',n:'Везение',d:m=>`Редкие улучшения выпадают чаще (+${RN_(30*m)}%)`,max:3,f:(p,m)=>p.luck=(p.luck||0)+.3*m},
-  {id:'barrier',e:'🔵',n:'Барьер',d:m=>`Щит на ${RN_(20*m)} урона, восстанавливается в каждой комнате`,max:3,f:(p,m)=>{p.barMax=(p.barMax||0)+RN_(20*m);p.bar=p.barMax}},
+  {id:'dmg',e:'🗡️',n:'Острое оружие',d:m=>`+${RN_(V('dmg')*100*m)}% урона`,f:UPF('dmg')},
+  {id:'rate',e:'⚡',n:'Ярость',d:m=>`+${RN_(V('rate')*100*m)}% скорость атаки`,f:UPF('rate')},
+  {id:'hp',e:'❤️',n:'Крепость',d:m=>`+${RN_(V('hp')*m)} к макс. здоровью и лечение`,f:UPF('hp')},
+  {id:'spd',e:'👟',n:'Лёгкие ноги',d:m=>`+${RN_(V('spd')*100*m)}% скорость бега`,f:UPF('spd')},
+  {id:'crit',e:'💥',n:'Меткость',d:m=>`+${RN_(V('crit')*100*m)}% шанс крита`,f:UPF('crit')},
+  {id:'life',e:'🩸',n:'Вампиризм',d:m=>`+${RN_(V('life')*m)} HP за попадание (не больше ${RN_(BAL.combat.lifeBudget*V('life')*m)} HP в секунду)`,f:UPF('life')},
+  {id:'cd',e:'⏳',n:'Концентрация',d:m=>`Умение перезаряжается на ${RN_(Math.min(VC('cd')*100,V('cd')*100*m))}% быстрее`,f:UPF('cd')},
+  {id:'armor',e:'🧥',n:'Толстая кожа',d:m=>`−${RN_(V('armor')*100*m)}% получаемого урона`,f:UPF('armor')},
+  {id:'regen',e:'🌱',n:'Регенерация',d:m=>`+${P1(V('regen')*m)} HP в секунду`,f:UPF('regen')},
+  {id:'xp',e:'📖',n:'Учёность',d:m=>`+${RN_(V('xp')*100*m)}% опыта с монстров`,f:UPF('xp')},
+  {id:'greed',e:'🥩',n:'Бережливость',d:m=>`+${RN_(V('greed')*100*m)}% монет с монстров`,f:UPF('greed')},
+  {id:'resist',e:'🛡️',n:'Закалка',d:m=>`+${RN_(V('resist')*100*m)}% ко всем сопротивлениям эффектам`,f:UPF('resist')},
+  {id:'ult',e:'✨',n:'Мощь умения',d:m=>`Умение сильнее на ${RN_(V('ult')*100*m)}%`,f:UPF('ult')},
+  {id:'exec',e:'🪓',n:'Добивание',d:m=>`+${RN_(V('exec')*100*m)}% урона по врагам с HP ниже 30%`,f:UPF('exec')},
+  {id:'bossd',e:'👹',n:'Охотник на чудовищ',d:m=>`+${RN_(V('bossd')*100*m)}% урона по боссам и минибоссам`,f:UPF('bossd')},
+  {id:'first',e:'⚔️',n:'Первый удар',d:m=>`+${RN_(V('first')*100*m)}% урона по врагам с полным здоровьем`,f:UPF('first')},
+  {id:'rheal',e:'🍞',n:'Привал',d:m=>`После зачистки комнаты лечит ${RN_(V('rheal')*100*m)}% здоровья`,f:UPF('rheal')},
+  {id:'luck',e:'🌟',n:'Везение',d:m=>`Редкие улучшения выпадают чаще (+${RN_(V('luck')*100*m)}%)`,f:UPF('luck')},
+  {id:'barrier',e:'🔵',n:'Барьер',d:m=>`Щит на ${RN_(V('barrier')*m)} урона, восстанавливается в каждой комнате`,f:UPF('barrier')},
   {id:'thornU',e:'🌵',n:'Колючки',d:m=>`Враги, коснувшиеся тебя, получают ${RN_(100*m)}% урона`,max:3,f:(p,m)=>p.thornU=(p.thornU||0)+m},
-  {id:'knock',e:'💪',n:'Тяжёлая рука',d:m=>`Отбрасывание сильнее на ${RN_(50*m)}%, +${RN_(6*m)}% урона`,max:2,f:(p,m)=>{p.kbM=(p.kbM||1)+.5*m;addDmg(p,.06*m)}},
-  {id:'acro',e:'🤸',n:'Акробатика',d:m=>`Рывок перезаряжается на ${RN_(Math.min(25,12*m))}% быстрее`,max:1,f:(p,m)=>p.dashCd*=1-Math.min(.25,.12*m)},
+  {id:'knock',e:'💪',n:'Тяжёлая рука',d:m=>`Отбрасывание сильнее на ${RN_(V('knock')*100*m)}%, +${RN_(V('knock',1)*100*m)}% урона`,f:UPF('knock')},
+  {id:'acro',e:'🤸',n:'Акробатика',d:m=>`Рывок перезаряжается на ${RN_(Math.min(VC('acro')*100,V('acro')*100*m))}% быстрее`,f:UPF('acro')},
 ];
 const CLASS_UP={
   paladin:[
-    {id:'pal_wide',e:'🌙',n:'Широкий замах',max:3,d:m=>`Удар мечом шире и на ${20*MU(m)}% дальше`,f:(p,m)=>p.multi+=MU(m)},
-    {id:'pal_shield',e:'🛡️',n:'Долгий щит',max:3,d:m=>`«Щит веры» держится на ${P1(1.5*m)} с дольше`,f:(p,m)=>p.shX=(p.shX||0)+1.5*m},
-    {id:'pal_bash',e:'💢',n:'Сокрушающий удар',max:3,d:m=>`Удар щитом сильнее на ${RN_(60*m)}% и бьёт дальше`,f:(p,m)=>{p.bashM=(p.bashM||1)+.6*m;p.bashR=(p.bashR||1)+.25*m}},
-    {id:'pal_block',e:'🧱',n:'Стойкость',d:m=>`+${RN_(8*m)}% шанс заблокировать удар`,max:4,f:(p,m)=>p.block=Math.min(.6,p.block+.08*m)},
-    {id:'pal_holy',e:'✨',n:'Священный меч',d:m=>{const l=(G&&G.upc&&G.upc.pal_holy)||0;return `${['Каждый 3-й взмах','Каждый 2-й взмах','Каждый взмах'][Math.min(2,l)]} пускает волну света (урон ${RN_(90*m)}%)`},max:3,f:(p,m)=>{p.holy=Math.max(p.holy||0,.9*m);p.holyN=Math.max(1,(p.holyN||4)-1)}},
-    {id:'pal_heal',e:'💛',n:'Благословение',fixed:3,d:m=>'Удар щитом лечит 15% здоровья',max:1,f:p=>p.bashHeal=1},
-    {id:'pal_aura',e:'☀️',n:'Аура света',d:m=>`Враги рядом получают ${RN_(30*m)}% урона дважды в секунду`,max:3,f:(p,m)=>p.aura=(p.aura||0)+.3*m},
-    {id:'pal_rev',e:'⚖️',n:'Возмездие',fixed:2,d:m=>'После полученного удара следующий взмах наносит двойной урон',max:1,f:p=>p.revOn=1},
-    {id:'pal_zeal',e:'🔥',n:'Праведный гнев',max:4,d:m=>`+${RN_(12*m)}% урона и +${RN_(8*m)}% скорость атаки`,f:(p,m)=>{addDmg(p,.12*m);addAsp(p,.08*m)}}],
+    {id:'pal_wide',e:'🌙',n:'Широкий замах',d:m=>`Удар мечом шире и на ${20*MU(m)}% дальше`,f:UPF('pal_wide')},
+    {id:'pal_shield',e:'🛡️',n:'Долгий щит',d:m=>`«Щит веры» держится на ${P1(V('pal_shield')*m)} с дольше`,f:UPF('pal_shield')},
+    {id:'pal_bash',e:'💢',n:'Сокрушающий удар',d:m=>`Удар щитом сильнее на ${RN_(V('pal_bash')*100*m)}% и бьёт дальше`,f:UPF('pal_bash')},
+    {id:'pal_block',e:'🧱',n:'Стойкость',d:m=>`+${RN_(V('pal_block')*100*m)}% шанс заблокировать удар`,f:UPF('pal_block')},
+    {id:'pal_holy',e:'✨',n:'Священный меч',d:m=>{const l=(G&&G.upc&&G.upc.pal_holy)||0;return `${['Каждый 3-й взмах','Каждый 2-й взмах','Каждый взмах'][Math.min(2,l)]} пускает волну света (урон ${RN_(V('pal_holy')*100*m)}%)`},f:UPF('pal_holy')},
+    {id:'pal_heal',e:'💛',n:'Благословение',d:m=>'Удар щитом лечит 15% здоровья',f:UPF('pal_heal')},
+    {id:'pal_aura',e:'☀️',n:'Аура света',d:m=>`Враги рядом получают ${RN_(V('pal_aura')*100*m)}% урона дважды в секунду`,f:UPF('pal_aura')},
+    {id:'pal_rev',e:'⚖️',n:'Возмездие',d:m=>'После полученного удара следующий взмах наносит двойной урон',f:UPF('pal_rev')},
+    {id:'pal_zeal',e:'🔥',n:'Праведный гнев',d:m=>`+${RN_(V('pal_zeal')*100*m)}% урона и +${RN_(V('pal_zeal',1)*100*m)}% скорость атаки`,f:UPF('pal_zeal')}],
   sorc:[
-    {id:'sor_multi',e:'🔮',n:'Двойные чары',max:3,d:m=>`+${MU(m)} снаряд за атаку`,f:(p,m)=>p.multi+=MU(m)},
-    {id:'sor_burn',e:'🔥',n:'Жар',max:3,d:m=>`Горение наносит на ${RN_(60*m)}% больше урона`,f:(p,m)=>p.burnM=(p.burnM||1)+.6*m},
-    {id:'sor_ice',e:'❄️',n:'Вечная мерзлота',fixed:2,d:m=>'Лёд накладывает +1 стак холода',max:2,f:p=>p.iceN=(p.iceN||1)+1},
-    {id:'sor_chain',e:'⚡',n:'Цепная молния',d:m=>`Молния прыгает ещё на ${MU(m)} врага`,max:3,f:(p,m)=>p.chainN=(p.chainN||0)+MU(m)},
-    {id:'sor_nova',e:'💫',n:'Большая нова',max:3,d:m=>`+${RN_(8*m)} снарядов в «Стихийной нове»`,f:(p,m)=>p.novaN=(p.novaN||0)+RN_(8*m)},
-    {id:'sor_burst',e:'💥',n:'Всплеск маны',d:m=>`Каждая 4-я атака выпускает кольцо из 8 снарядов (${RN_(50*m)}% урона)`,max:3,f:(p,m)=>p.burstN=(p.burstN||0)+.5*m},
-    {id:'sor_elem',e:'🌈',n:'Мастер стихий',max:4,d:m=>`+${RN_(10*m)}% урона и горение сильнее на ${RN_(30*m)}%`,f:(p,m)=>{addDmg(p,.1*m);p.burnM=(p.burnM||1)+.3*m}},
-    {id:'sor_fast',e:'🌀',n:'Быстрые чары',max:4,d:m=>`+${RN_(15*m)}% скорость атаки и полёта снарядов`,f:(p,m)=>{addAsp(p,.15*m);p.rangeM=(p.rangeM||1)*(1+.1*m)}}],
+    {id:'sor_multi',e:'🔮',n:'Двойные чары',d:m=>`+${MU(m)} снаряд за атаку`,f:UPF('sor_multi')},
+    {id:'sor_burn',e:'🔥',n:'Жар',d:m=>`Горение наносит на ${RN_(V('sor_burn')*100*m)}% больше урона`,f:UPF('sor_burn')},
+    {id:'sor_ice',e:'❄️',n:'Вечная мерзлота',d:m=>'Лёд накладывает +1 стак холода',f:UPF('sor_ice')},
+    {id:'sor_chain',e:'⚡',n:'Цепная молния',d:m=>`Молния прыгает ещё на ${MU(m)} врага`,f:UPF('sor_chain')},
+    {id:'sor_nova',e:'💫',n:'Большая нова',d:m=>`+${RN_(V('sor_nova')*m)} снарядов в «Стихийной нове»`,f:UPF('sor_nova')},
+    {id:'sor_burst',e:'💥',n:'Всплеск маны',d:m=>`Каждая 4-я атака выпускает кольцо из 8 снарядов (${RN_(V('sor_burst')*100*m)}% урона)`,f:UPF('sor_burst')},
+    {id:'sor_elem',e:'🌈',n:'Мастер стихий',d:m=>`+${RN_(V('sor_elem')*100*m)}% урона и горение сильнее на ${RN_(V('sor_elem',1)*100*m)}%`,f:UPF('sor_elem')},
+    {id:'sor_fast',e:'🌀',n:'Быстрые чары',d:m=>`+${RN_(V('sor_fast')*100*m)}% скорость атаки и полёта снарядов`,f:UPF('sor_fast')}],
   archer:[
-    {id:'arc_multi',e:'🏹',n:'Двойная тетива',d:m=>`+${MU(m)} стрела за выстрел`,max:3,f:(p,m)=>p.multi+=MU(m)},
-    {id:'arc_pierce',e:'🪡',n:'Бронебойные стрелы',d:m=>`Пробивают +${MU(m)} врага и быстрее сбивают броню`,max:3,f:(p,m)=>{p.pierce+=MU(m);p.armorM=Math.max(p.armorM||1,1+m)}},
-    {id:'arc_crit',e:'🎯',n:'Слабое место',d:m=>`+${RN_(7*m)}% крита, криты сильнее`,max:4,f:(p,m)=>{p.crit+=.07*m;p.critM+=.15*m}},
-    {id:'arc_volley',e:'🌧️',n:'Ливень стрел',max:3,d:m=>`+${RN_(4*m)} стрелы в «Залпе»`,f:(p,m)=>p.volN=(p.volN||0)+RN_(4*m)},
-    {id:'arc_range',e:'🦅',n:'Орлиный глаз',max:3,d:m=>`+${RN_(25*m)}% дальность и скорость стрел, +${RN_(8*m)}% урона`,f:(p,m)=>{p.rangeM=(p.rangeM||1)*(1+.25*m);addDmg(p,.08*m)}},
-    {id:'arc_mark',e:'🎯',n:'Метка охотника',d:m=>`Стрела вешает на врага красный прицел на 3 с: все следующие попадания по нему наносят +${RN_(15*m)}% урона`,max:2,f:(p,m)=>p.markM=(p.markM||0)+.15*m},
-    {id:'arc_head',e:'💀',n:'Выстрел в голову',d:m=>`${RN_(5*m)}% шанс нанести ×3 урона`,max:2,f:(p,m)=>p.headshot=(p.headshot||0)+.05*m},
-    {id:'arc_slow',e:'🕸️',n:'Ловчие стрелы',fixed:2,d:m=>'Стрелы замедляют врагов',max:1,f:p=>p.slowHit=1}],
+    {id:'arc_multi',e:'🏹',n:'Двойная тетива',d:m=>`+${MU(m)} стрела за выстрел`,f:UPF('arc_multi')},
+    {id:'arc_pierce',e:'🪡',n:'Бронебойные стрелы',d:m=>`Пробивают +${MU(m)} врага и быстрее сбивают броню`,f:UPF('arc_pierce')},
+    {id:'arc_crit',e:'🎯',n:'Слабое место',d:m=>`+${RN_(V('arc_crit')*100*m)}% крита, криты сильнее`,f:UPF('arc_crit')},
+    {id:'arc_volley',e:'🌧️',n:'Ливень стрел',d:m=>`+${RN_(V('arc_volley')*m)} стрелы в «Залпе»`,f:UPF('arc_volley')},
+    {id:'arc_range',e:'🦅',n:'Орлиный глаз',d:m=>`+${RN_(V('arc_range')*100*m)}% дальность и скорость стрел, +${RN_(V('arc_range',1)*100*m)}% урона`,f:UPF('arc_range')},
+    {id:'arc_mark',e:'🎯',n:'Метка охотника',d:m=>`Стрела вешает на врага красный прицел на 3 с: все следующие попадания по нему наносят +${RN_(V('arc_mark')*100*m)}% урона`,f:UPF('arc_mark')},
+    {id:'arc_head',e:'💀',n:'Выстрел в голову',d:m=>`${RN_(V('arc_head')*100*m)}% шанс нанести ×3 урона`,f:UPF('arc_head')},
+    {id:'arc_slow',e:'🕸️',n:'Ловчие стрелы',d:m=>'Стрелы замедляют врагов',f:UPF('arc_slow')}],
   thief:[
-    {id:'thf_multi',e:'🗡️',n:'Лишний кинжал',max:3,d:m=>`+${MU(m)} кинжал за бросок`,f:(p,m)=>p.multi+=MU(m)},
-    {id:'thf_poison',e:'☠️',n:'Крепкий яд',d:m=>`Яд копится быстрее: +${MU(m)} стак за удар`,max:3,f:(p,m)=>p.psnN=(p.psnN||1)+MU(m)},
-    {id:'thf_toxic',e:'🧪',n:'Смертельный яд',max:3,d:m=>`Яд наносит на ${RN_(60*m)}% больше урона`,f:(p,m)=>p.psnM=(p.psnM||1)+.6*m},
-    {id:'thf_evade',e:'💨',n:'Ускользание',d:m=>`+${RN_(12*m)}% шанс увернуться от удара`,max:3,f:(p,m)=>p.evade=(p.evade||0)+.12*m},
-    {id:'thf_fan',e:'🌪️',n:'Веер ножей',max:3,d:m=>`+${RN_(4*m)} кинжала в «Ядовитом веере»`,f:(p,m)=>p.fanN=(p.fanN||0)+RN_(4*m)},
-    {id:'thf_back',e:'🔪',n:'Удар в спину',d:m=>`+${RN_(25*m)}% урона по отравленным врагам`,max:3,f:(p,m)=>p.backstab=(p.backstab||0)+.25*m},
-    {id:'thf_smoke',e:'💨',n:'Дымовая шашка',fixed:2,d:m=>'Рывок оглушает врагов рядом',max:1,f:p=>p.smoke=1},
-    {id:'thf_bleed',e:'🩸',n:'Зазубренные клинки',fixed:2,d:m=>'Кинжалы пускают кровь',max:1,f:p=>p.bleedHit=1}],
+    {id:'thf_multi',e:'🗡️',n:'Лишний кинжал',d:m=>`+${MU(m)} кинжал за бросок`,f:UPF('thf_multi')},
+    {id:'thf_poison',e:'☠️',n:'Крепкий яд',d:m=>`Яд копится быстрее: +${MU(m)} стак за удар`,f:UPF('thf_poison')},
+    {id:'thf_toxic',e:'🧪',n:'Смертельный яд',d:m=>`Яд наносит на ${RN_(V('thf_toxic')*100*m)}% больше урона`,f:UPF('thf_toxic')},
+    {id:'thf_evade',e:'💨',n:'Ускользание',d:m=>`+${RN_(V('thf_evade')*100*m)}% шанс увернуться от удара`,f:UPF('thf_evade')},
+    {id:'thf_fan',e:'🌪️',n:'Веер ножей',d:m=>`+${RN_(V('thf_fan')*m)} кинжала в «Ядовитом веере»`,f:UPF('thf_fan')},
+    {id:'thf_back',e:'🔪',n:'Удар в спину',d:m=>`+${RN_(V('thf_back')*100*m)}% урона по отравленным врагам`,f:UPF('thf_back')},
+    {id:'thf_smoke',e:'💨',n:'Дымовая шашка',d:m=>'Рывок оглушает врагов рядом',f:UPF('thf_smoke')},
+    {id:'thf_bleed',e:'🩸',n:'Зазубренные клинки',d:m=>'Кинжалы пускают кровь',f:UPF('thf_bleed')}],
 };
 const ALL_UP=()=>UPGRADES.concat(...Object.values(CLASS_UP));
+for(const u of ALL_UP()){const b=BAL.upgrades[u.id];if(b){u.max=b.max;if(b.fixed!=null)u.fixed=b.fixed}}
 const ARTIFACTS=[
-  {id:'thorns',e:'🦔',n:'Шипастый панцирь',d:'Враги, задевшие тебя, получают двойной урон',f:p=>{}},
-  {id:'heart',e:'🫀',n:'Сердце дракона',d:'+50 к макс. здоровью и полное лечение',f:p=>{p.max+=50;p.hp=p.max}},
-  {id:'owl',e:'🦉',n:'Глаз совы',d:'+20% крита, криты бьют ×2.5',f:p=>{p.crit+=.2;p.critM=2.5}},
-  {id:'wind',e:'🪶',n:'Сапоги ветра',d:'Рывок на 20% чаще, +10% скорость',f:p=>{p.dashCd*=.8;p.spd*=1.1}},
-  {id:'orbit',e:'🌀',n:'Кружащие клинки',d:'Два клинка вращаются вокруг тебя',f:p=>{}},
-  {id:'fang',e:'🦷',n:'Кровавый клык',d:'+2 HP за попадание (не больше 4 HP в секунду)',f:p=>p.life+=2},
-  {id:'phoenix',e:'🌅',n:'Перо феникса',d:'Один раз воскрешает с половиной здоровья',f:p=>p.revive=(p.revive||0)+1},
-  {id:'twin',e:'👥',n:'Двойник',d:'Каждая атака повторяется с половиной урона',f:p=>{}},
-  {id:'flame',e:'🔥',n:'Пламенная печать',d:'Атаки поджигают врагов',f:p=>{}},
-  {id:'frost',e:'❄️',n:'Ледяное сердце',d:'Атаки накладывают холод, 4 стака замораживают',f:p=>{}},
-  {id:'venom',e:'🧪',n:'Флакон яда',d:'Атаки отравляют врагов',f:p=>{}},
-  {id:'glass',e:'🍷',n:'Стеклянный клинок',d:'+30% урона, но −25 к макс. здоровью',f:p=>{addDmg(p,.3);p.max=Math.max(20,p.max-25);p.hp=Math.min(p.hp,p.max)}},
-  {id:'turtle',e:'🐢',n:'Панцирь черепахи',d:'+60 к макс. здоровью, −10% скорость бега',f:p=>{p.max+=60;heal(60);p.spd*=.9}},
-  {id:'purse',e:'👛',n:'Жадный кошель',d:'+50% монет с монстров',f:p=>p.ckM=(p.ckM||1)+.5},
-  {id:'root',e:'🌿',n:'Корень жизни',d:'Восстанавливает 1 HP в секунду',f:p=>p.regen=(p.regen||0)+1},
-  {id:'clover',e:'🍀',n:'Четырёхлистник',d:'+10% крита и 10% шанс увернуться',f:p=>{p.crit+=.1;p.evade=(p.evade||0)+.1}},
-  {id:'hourglass',e:'⌛',n:'Песочные часы',d:'Умение перезаряжается на 35% быстрее',f:p=>p.cdm*=.65},
-  {id:'storm',e:'🌩️',n:'Грозовой амулет',d:'25% шанс, что удар перескочит молнией на соседа',f:p=>{}},
-  {id:'blast',e:'💥',n:'Огненная смерть',d:'Убитые враги взрываются и ранят соседей',f:p=>{}},
-  {id:'ward',e:'🔰',n:'Оберег',d:'Раз в 10 секунд полностью блокирует удар',f:p=>{}},
-  {id:'rage',e:'😤',n:'Маска берсерка',d:'+40% урона, когда здоровья меньше 40%',f:p=>{}},
-  {id:'mirror',e:'🪞',n:'Зеркальный щит',d:'25% вражеских снарядов отражаются обратно',f:p=>{}},
-  {id:'meat',e:'🍖',n:'Сытный обед',d:'Каждая монета лечит 1 HP',f:p=>{}},
-  {id:'dice',e:'🎲',n:'Кость удачи',d:'Выбор из 4 улучшений вместо 3',f:p=>{}},
-  {id:'res_fire',e:'🧯',n:'Огнеупорный плащ',d:'Горение наносит на 60% меньше урона, +20 HP',f:p=>{p.res.burn=(p.res.burn||0)+.6;p.max+=20;heal(20)}},
-  {id:'res_ice',e:'🧣',n:'Тёплый шарф',d:'60% шанс не получить холод, замедления слабее на 40%',f:p=>{p.res.cold=(p.res.cold||0)+.6;p.res.slow=(p.res.slow||0)+.4}},
-  {id:'res_poison',e:'💊',n:'Противоядие',d:'Яд и кровотечение наносят на 60% меньше урона',f:p=>{p.res.poison=(p.res.poison||0)+.6;p.res.bleed=(p.res.bleed||0)+.6}},
-  {id:'res_all',e:'🧿',n:'Амулет стойкости',d:'+25% ко всем сопротивлениям эффектам',f:p=>p.res.all=(p.res.all||0)+.25},
-  {id:'iron_will',e:'🗿',n:'Железная воля',d:'Оглушения короче на 70%, −10% получаемого урона',f:p=>{p.res.stun=(p.res.stun||0)+.7;p.dr=(p.dr||0)+.1}},
-  {id:'dash2',e:'🌬️',n:'Двойной рывок',d:'Второй заряд рывка (максимум 2)',f:p=>{if(p.dashN<2){p.dashN++;p.dashC++}}},
-  {id:'dash_dmg',e:'⚡',n:'Грозовой рывок',d:'Рывок бьёт молнией всех врагов на пути (120% урона)',f:p=>p.dashDmg=(p.dashDmg||0)+1.2},
-  {id:'phase',e:'🫧',n:'Призрачный шаг',d:'После рывка ты неуязвим ещё 0.3 с',f:p=>{}},
-  {id:'ult_power',e:'💎',n:'Кристалл силы',d:'Умение сильнее на 50%',f:p=>p.ultM*=1.5},
-  {id:'echo',e:'🔁',n:'Эхо',d:'Умение срабатывает второй раз через полсекунды',f:p=>{}},
-  {id:'soul',e:'👻',n:'Пожиратель душ',d:'Каждое убийство ускоряет перезарядку умения на 0.6 с',f:p=>{}},
-  {id:'heartstone',e:'💗',n:'Камень сердца',d:'+3 HP за каждое убийство',f:p=>{}},
-  {id:'cheetah',e:'🐆',n:'Лапа гепарда',d:'+20% скорость бега и +12% скорость атаки',f:p=>{p.spd*=1.2;addAsp(p,.12)}},
-  {id:'critheal',e:'🩹',n:'Кровавая удача',d:'+8% крита, каждый крит лечит 3 HP',f:p=>p.crit+=.08},
-  {id:'bell',e:'🔔',n:'Колокол изгнания',d:'Раз в 7 секунд волна отбрасывает и ранит врагов вокруг',f:p=>{}},
-  {id:'secondwind',e:'🫁',n:'Второе дыхание',d:'Когда здоровья меньше 30%, лечит 35% (раз за комнату)',f:p=>{}},
-  {id:'pcloud',e:'☁️',n:'Ядовитое облако',d:'Убитые враги отравляют всех рядом',f:p=>{}},
-  {id:'anvil',e:'🔨',n:'Наковальня',d:'+15% урона, броня врагов сбивается вдвое быстрее',f:p=>{addDmg(p,.15);p.armorM=Math.max(p.armorM||1,2)}},
-  {id:'vampcape',e:'🧛',n:'Плащ вампира',d:'Каждое убийство лечит 1% здоровья',f:p=>{}},
-  {id:'lantern',e:'🏮',n:'Колдовской фонарь',d:'+25% урона по горящим и отравленным врагам',f:p=>{}},
-  {id:'boomerang',e:'🪃',n:'Бумеранг',d:'Раз в 2 секунды в ближайшего врага летит пробивающий бумеранг',f:p=>{}},
-  {id:'chainmail',e:'⛓️',n:'Кольчуга',d:'−15% получаемого урона, −5% скорость бега',f:p=>{p.dr=(p.dr||0)+.15;p.spd*=.95}},
-  {id:'midas',e:'🏆',n:'Рука Мидаса',d:'+2 монеты с каждого убийства',f:p=>{}},
-  {id:'tome',e:'📕',n:'Древний том',d:'Каждый 4-й уровень даёт дополнительный выбор улучшения',f:p=>{}},
-  {id:'cursed',e:'🗿',n:'Проклятый идол',d:'+25% урона, но монстры крепче на 15%',f:p=>addDmg(p,.25)},
-  {id:'icearmor',e:'🧊',n:'Ледяная броня',d:'Враги, ударившие тебя вблизи, получают 2 стака холода',f:p=>{}},
-  {id:'gambler',e:'🎰',n:'Игральные кости',d:'Криты наносят на 100% больше урона, но крита на 5% меньше',f:p=>{p.crit-=.05;p.critM+=1}},
-  {id:'lichphyl',boss:1,e:'⚱️',n:'Филактерия лича',d:'+1 воскрешение и +10% урона',f:p=>{p.revive=(p.revive||0)+1;addDmg(p,.1)}},
-  {id:'icecrown',boss:1,e:'💠',n:'Корона королевы',d:'Иммунитет к холоду, атаки замедляют врагов',f:p=>{p.res.cold=1;p.slowHit=1}},
-  {id:'impheart',boss:1,e:'❤️‍🔥',n:'Сердце матери бесов',d:'+20% урона, рывок обжигает врагов',f:p=>{addDmg(p,.2);p.dashDmg=(p.dashDmg||0)+.8}},
-  {id:'abyssgaze',boss:1,e:'👁️',n:'Взгляд бездны',d:'+25% урона и +10% крита',f:p=>{addDmg(p,.25);p.crit+=.1}},
-  {id:'cerbfang',boss:1,e:'🐕',n:'Клык Цербера',d:'+15% урона, атаки поджигают и пускают кровь',f:p=>addDmg(p,.15)},
-  {id:'giantheart',boss:1,e:'🏔️',n:'Сердце великана',d:'+40 HP, тебя нельзя оглушить или заморозить',f:p=>{p.max+=40;heal(40)}},
-  {id:'slimecrown',boss:1,e:'👑',n:'Корона слизней',d:'+50% опыта с монстров',f:p=>{}},
-  {id:'demonhorn',boss:1,e:'😈',n:'Рог демона',d:'+30% урона, но −15 к макс. здоровью',f:p=>{addDmg(p,.3);p.max=Math.max(20,p.max-15);p.hp=Math.min(p.hp,p.max)}},
-  {id:'roots',e:'🌿',n:'Корни энта',d:'Попадания с шансом 8% опутывают врага',f:p=>{}},
-  {id:'darkblade',e:'🗡️',n:'Клинок тьмы',d:'Попадания погружают врага во тьму: он получает на 20% больше урона',f:p=>{}},
-  {id:'chaosheart',e:'🖤',n:'Сердце скверны',d:'+30% урона, но каждый удар наносит от 60% до 140%',f:p=>addDmg(p,.3)},
-  {id:'pilgrim',e:'🕯️',n:'Фонарь пилигрима',d:'Защищает от тьмы и освещает больше вокруг',f:p=>{}},
-  {id:'holywater',e:'💧',n:'Святая вода',d:'Защищает от скверны и страха',f:p=>{}},
-  {id:'bombbag',e:'💣',n:'Сумка бомб',d:'Каждые 5 секунд роняет бомбу: взрыв наносит врагам 300% урона',f:p=>{}},
-  {id:'gildring',e:'💍',n:'Золотое кольцо',d:'+40% монет, но при получении урона теряешь 3 монеты',f:p=>p.ckM=(p.ckM||1)+.4},
-  {id:'shadowstep',e:'👣',n:'Теневой шаг',d:'1,2 секунды после рывка урон ×1,6',f:p=>{}},
-  {id:'mimemask',e:'🎭',n:'Маска мима',d:'Попадания с шансом 10% пугают врага, и он убегает',f:p=>{}},
-  {id:'trapmaster',e:'🪤',n:'Наруч ловчего',d:'Ловушки не ранят тебя, +10% урона',f:p=>addDmg(p,.1)},
-  {id:'voidheart',boss:1,e:'🕳️',n:'Сердце пустоты',d:'+25% урона и +40 к макс. здоровью',f:p=>{addDmg(p,.25);p.max+=40;heal(40)}},
+  {id:'thorns',e:'🦔',n:'Шипастый панцирь',d:'Враги, задевшие тебя, получают двойной урон',f:ARF('thorns')},
+  {id:'heart',e:'🫀',n:'Сердце дракона',d:`+${V('heart')} к макс. здоровью и полное лечение`,f:ARF('heart')},
+  {id:'owl',e:'🦉',n:'Глаз совы',d:`+${PC(V('owl'))}% крита, криты бьют ×${V('owl',1)}`,f:ARF('owl')},
+  {id:'wind',e:'🪶',n:'Сапоги ветра',d:`Рывок на ${PC(V('wind'))}% чаще, +${PC(V('wind',1))}% скорость`,f:ARF('wind')},
+  {id:'orbit',e:'🌀',n:'Кружащие клинки',d:'Два клинка вращаются вокруг тебя',f:ARF('orbit')},
+  {id:'fang',e:'🦷',n:'Кровавый клык',d:`+${V('fang')} HP за попадание (не больше ${V('fang')*BAL.combat.lifeBudget} HP в секунду)`,f:ARF('fang')},
+  {id:'phoenix',e:'🌅',n:'Перо феникса',d:'Один раз воскрешает с половиной здоровья',f:ARF('phoenix')},
+  {id:'twin',e:'👥',n:'Двойник',d:'Каждая атака повторяется с половиной урона',f:ARF('twin')},
+  {id:'flame',e:'🔥',n:'Пламенная печать',d:'Атаки поджигают врагов',f:ARF('flame')},
+  {id:'frost',e:'❄️',n:'Ледяное сердце',d:'Атаки накладывают холод, 4 стака замораживают',f:ARF('frost')},
+  {id:'venom',e:'🧪',n:'Флакон яда',d:'Атаки отравляют врагов',f:ARF('venom')},
+  {id:'glass',e:'🍷',n:'Стеклянный клинок',d:`+${PC(V('glass'))}% урона, но −${V('glass',1)} к макс. здоровью`,f:ARF('glass')},
+  {id:'turtle',e:'🐢',n:'Панцирь черепахи',d:`+${V('turtle')} к макс. здоровью, −${PC(-V('turtle',1))}% скорость бега`,f:ARF('turtle')},
+  {id:'purse',e:'👛',n:'Жадный кошель',d:`+${PC(V('purse'))}% монет с монстров`,f:ARF('purse')},
+  {id:'root',e:'🌿',n:'Корень жизни',d:`Восстанавливает ${V('root')} HP в секунду`,f:ARF('root')},
+  {id:'clover',e:'🍀',n:'Четырёхлистник',d:`+${PC(V('clover'))}% крита и ${PC(V('clover',1))}% шанс увернуться`,f:ARF('clover')},
+  {id:'hourglass',e:'⌛',n:'Песочные часы',d:`Умение перезаряжается на ${PC(V('hourglass'))}% быстрее`,f:ARF('hourglass')},
+  {id:'storm',e:'🌩️',n:'Грозовой амулет',d:`${PC(PR('storm','chance'))}% шанс, что удар перескочит молнией на соседа`,f:ARF('storm')},
+  {id:'blast',e:'💥',n:'Огненная смерть',d:'Убитые враги взрываются и ранят соседей',f:ARF('blast')},
+  {id:'ward',e:'🔰',n:'Оберег',d:`Раз в ${PR('ward','cd')} секунд полностью блокирует удар`,f:ARF('ward')},
+  {id:'rage',e:'😤',n:'Маска берсерка',d:`+${PC(PR('rage','mult')-1)}% урона, когда здоровья меньше ${PC(PR('rage','below'))}%`,f:ARF('rage')},
+  {id:'mirror',e:'🪞',n:'Зеркальный щит',d:`${PC(PR('mirror','chance'))}% вражеских снарядов отражаются обратно`,f:ARF('mirror')},
+  {id:'meat',e:'🍖',n:'Сытный обед',d:`Каждая монета лечит ${PR('meat','heal')} HP`,f:ARF('meat')},
+  {id:'dice',e:'🎲',n:'Кость удачи',d:'Выбор из 4 улучшений вместо 3',f:ARF('dice')},
+  {id:'res_fire',e:'🧯',n:'Огнеупорный плащ',d:`Горение наносит на ${PC(V('res_fire'))}% меньше урона, +${V('res_fire',1)} HP`,f:ARF('res_fire')},
+  {id:'res_ice',e:'🧣',n:'Тёплый шарф',d:`${PC(V('res_ice'))}% шанс не получить холод, замедления слабее на ${PC(V('res_ice',1))}%`,f:ARF('res_ice')},
+  {id:'res_poison',e:'💊',n:'Противоядие',d:`Яд и кровотечение наносят на ${PC(V('res_poison'))}% меньше урона`,f:ARF('res_poison')},
+  {id:'res_all',e:'🧿',n:'Амулет стойкости',d:`+${PC(V('res_all'))}% ко всем сопротивлениям эффектам`,f:ARF('res_all')},
+  {id:'iron_will',e:'🗿',n:'Железная воля',d:`Оглушения короче на ${PC(V('iron_will'))}%, −${PC(V('iron_will',1))}% получаемого урона`,f:ARF('iron_will')},
+  {id:'dash2',e:'🌬️',n:'Двойной рывок',d:'Второй заряд рывка (максимум 2)',f:ARF('dash2')},
+  {id:'dash_dmg',e:'⚡',n:'Грозовой рывок',d:`Рывок бьёт молнией всех врагов на пути (${PC(V('dash_dmg'))}% урона)`,f:ARF('dash_dmg')},
+  {id:'phase',e:'🫧',n:'Призрачный шаг',d:'После рывка ты неуязвим ещё 0.3 с',f:ARF('phase')},
+  {id:'ult_power',e:'💎',n:'Кристалл силы',d:`Умение сильнее на ${PC(V('ult_power'))}%`,f:ARF('ult_power')},
+  {id:'echo',e:'🔁',n:'Эхо',d:'Умение срабатывает второй раз через полсекунды',f:ARF('echo')},
+  {id:'soul',e:'👻',n:'Пожиратель душ',d:`Каждое убийство ускоряет перезарядку умения на ${PR('soul','cd')} с`,f:ARF('soul')},
+  {id:'heartstone',e:'💗',n:'Камень сердца',d:`+${PR('heartstone','heal')} HP за каждое убийство`,f:ARF('heartstone')},
+  {id:'cheetah',e:'🐆',n:'Лапа гепарда',d:`+${PC(V('cheetah'))}% скорость бега и +${PC(V('cheetah',1))}% скорость атаки`,f:ARF('cheetah')},
+  {id:'critheal',e:'🩹',n:'Кровавая удача',d:`+${PC(V('critheal'))}% крита, каждый крит лечит ${PR('critheal','heal')} HP`,f:ARF('critheal')},
+  {id:'bell',e:'🔔',n:'Колокол изгнания',d:`Раз в ${PR('bell','cd')} секунд волна отбрасывает и ранит врагов вокруг`,f:ARF('bell')},
+  {id:'secondwind',e:'🫁',n:'Второе дыхание',d:`Когда здоровья меньше ${PC(PR('secondwind','below'))}%, лечит ${PC(PR('secondwind','heal'))}% (раз за комнату)`,f:ARF('secondwind')},
+  {id:'pcloud',e:'☁️',n:'Ядовитое облако',d:'Убитые враги отравляют всех рядом',f:ARF('pcloud')},
+  {id:'anvil',e:'🔨',n:'Наковальня',d:`+${PC(V('anvil'))}% урона, броня врагов сбивается вдвое быстрее`,f:ARF('anvil')},
+  {id:'vampcape',e:'🧛',n:'Плащ вампира',d:`Каждое убийство лечит ${PC(PR('vampcape','heal'))}% здоровья`,f:ARF('vampcape')},
+  {id:'lantern',e:'🏮',n:'Колдовской фонарь',d:`+${PC(PR('lantern','mult')-1)}% урона по горящим и отравленным врагам`,f:ARF('lantern')},
+  {id:'boomerang',e:'🪃',n:'Бумеранг',d:`Раз в ${PR('boomerang','cd')} секунды в ближайшего врага летит пробивающий бумеранг`,f:ARF('boomerang')},
+  {id:'chainmail',e:'⛓️',n:'Кольчуга',d:`−${PC(V('chainmail'))}% получаемого урона, −${PC(-V('chainmail',1))}% скорость бега`,f:ARF('chainmail')},
+  {id:'midas',e:'🏆',n:'Рука Мидаса',d:`+${PR('midas','coins')} монеты с каждого убийства`,f:ARF('midas')},
+  {id:'tome',e:'📕',n:'Древний том',d:`Каждый ${PR('tome','every')}-й уровень даёт дополнительный выбор улучшения`,f:ARF('tome')},
+  {id:'cursed',e:'🗿',n:'Проклятый идол',d:`+${PC(V('cursed'))}% урона, но монстры крепче на ${PC(PR('cursed','mobHp')-1)}%`,f:ARF('cursed')},
+  {id:'icearmor',e:'🧊',n:'Ледяная броня',d:`Враги, ударившие тебя вблизи, получают ${PR('icearmor','stacks')} стака холода`,f:ARF('icearmor')},
+  {id:'gambler',e:'🎰',n:'Игральные кости',d:`Криты наносят на ${PC(V('gambler',1))}% больше урона, но крита на ${PC(-V('gambler'))}% меньше`,f:ARF('gambler')},
+  {id:'lichphyl',boss:1,e:'⚱️',n:'Филактерия лича',d:`+${V('lichphyl')} воскрешение и +${PC(V('lichphyl',1))}% урона`,f:ARF('lichphyl')},
+  {id:'icecrown',boss:1,e:'💠',n:'Корона королевы',d:'Иммунитет к холоду, атаки замедляют врагов',f:ARF('icecrown')},
+  {id:'impheart',boss:1,e:'❤️‍🔥',n:'Сердце матери бесов',d:`+${PC(V('impheart'))}% урона, рывок обжигает врагов`,f:ARF('impheart')},
+  {id:'abyssgaze',boss:1,e:'👁️',n:'Взгляд бездны',d:`+${PC(V('abyssgaze'))}% урона и +${PC(V('abyssgaze',1))}% крита`,f:ARF('abyssgaze')},
+  {id:'cerbfang',boss:1,e:'🐕',n:'Клык Цербера',d:`+${PC(V('cerbfang'))}% урона, атаки поджигают и пускают кровь`,f:ARF('cerbfang')},
+  {id:'giantheart',boss:1,e:'🏔️',n:'Сердце великана',d:`+${V('giantheart')} HP, тебя нельзя оглушить или заморозить`,f:ARF('giantheart')},
+  {id:'slimecrown',boss:1,e:'👑',n:'Корона слизней',d:`+${PC(PR('slimecrown','xp')-1)}% опыта с монстров`,f:ARF('slimecrown')},
+  {id:'demonhorn',boss:1,e:'😈',n:'Рог демона',d:`+${PC(V('demonhorn'))}% урона, но −${V('demonhorn',1)} к макс. здоровью`,f:ARF('demonhorn')},
+  {id:'roots',e:'🌿',n:'Корни энта',d:`Попадания с шансом ${PC(PR('roots','chance'))}% опутывают врага`,f:ARF('roots')},
+  {id:'darkblade',e:'🗡️',n:'Клинок тьмы',d:`Попадания погружают врага во тьму: он получает на ${PC(BAL.artRules.darkTakesDmg-1)}% больше урона`,f:ARF('darkblade')},
+  {id:'chaosheart',e:'🖤',n:'Сердце скверны',d:`+${PC(V('chaosheart'))}% урона, но каждый удар наносит от ${PC(PR('chaosheart','min'))}% до ${PC(PR('chaosheart','max'))}%`,f:ARF('chaosheart')},
+  {id:'pilgrim',e:'🕯️',n:'Фонарь пилигрима',d:'Защищает от тьмы и освещает больше вокруг',f:ARF('pilgrim')},
+  {id:'holywater',e:'💧',n:'Святая вода',d:'Защищает от скверны и страха',f:ARF('holywater')},
+  {id:'bombbag',e:'💣',n:'Сумка бомб',d:`Каждые ${PR('bombbag','cd')} секунд роняет бомбу: взрыв наносит врагам ${PC(PR('bombbag','mult'))}% урона`,f:ARF('bombbag')},
+  {id:'gildring',e:'💍',n:'Золотое кольцо',d:`+${PC(V('gildring'))}% монет, но при получении урона теряешь ${PR('gildring','loss')} монеты`,f:ARF('gildring')},
+  {id:'shadowstep',e:'👣',n:'Теневой шаг',d:`${String(PR('shadowstep','dur')).replace('.',',')} секунды после рывка урон ×${String(PR('shadowstep','mult')).replace('.',',')}`,f:ARF('shadowstep')},
+  {id:'mimemask',e:'🎭',n:'Маска мима',d:`Попадания с шансом ${PC(PR('mimemask','chance'))}% пугают врага, и он убегает`,f:ARF('mimemask')},
+  {id:'trapmaster',e:'🪤',n:'Наруч ловчего',d:`Ловушки не ранят тебя, +${PC(V('trapmaster'))}% урона`,f:ARF('trapmaster')},
+  {id:'voidheart',boss:1,e:'🕳️',n:'Сердце пустоты',d:`+${PC(V('voidheart'))}% урона и +${V('voidheart',1)} к макс. здоровью`,f:ARF('voidheart')},
 ];
 const META={hp:{e:'❤️',n:'Здоровье',d:'+8 HP'},dmg:{e:'🗡️',n:'Сила',d:'+5% урона'},spd:{e:'👟',n:'Ловкость',d:'+3% скорости'},crit:{e:'🎯',n:'Удача',d:'+2% крита'}};
 
@@ -390,41 +1008,45 @@ if(S.gold){S.cookies+=S.gold;delete S.gold}
 const TEST_COOKIES=false;if(TEST_COOKIES)S.cookies=Math.max(S.cookies,99999999);
 const MIG={warrior:'paladin',mage:'sorc',rogue:'thief',cleric:'archer'};if(MIG[S.cls])S.cls=MIG[S.cls];if(!CLASSES[S.cls])S.cls='paladin';
 const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}};
-function lvlInfo(xp){let l=1,n=60;while(xp>=n){xp-=n;l++;n=Math.floor(n*1.35)}return{l,cur:xp,need:n}}
-const metaCost=k=>Math.round(40*Math.pow(1.45,S.meta[k]));
+function lvlInfo(xp){return BF.heroLvl(xp)}
+const metaCost=k=>BF.metaCost(S.meta[k]);
 // ---------- прокачка классов и экипировка ----------
 const TAL={
-  common:[{k:'hp',e:'❤️',n:'Здоровье',d:'+8 HP'},{k:'dmg',e:'🗡️',n:'Сила',d:'+3% урона'},{k:'spd',e:'👟',n:'Ловкость',d:'+3% скорости бега'},{k:'crit',e:'🎯',n:'Удача',d:'+2% крита'}],
-  paladin:[{k:'block',e:'🧱',n:'Стойкость',d:'+2% шанс блока'},{k:'shield',e:'🛡️',n:'Вера',d:'«Щит веры» +0.3 с'}],
-  sorc:[{k:'elem',e:'🔥',n:'Стихии',d:'+8% урона горения'},{k:'cd',e:'⏳',n:'Мудрость',d:'−4% перезарядка умения'}],
-  archer:[{k:'cd',e:'⏳',n:'Выдержка',d:'−4% перезарядка умения'},{k:'critM',e:'💥',n:'Точность',d:'+10% урона крита'}],
-  thief:[{k:'psn',e:'☠️',n:'Алхимия',d:'+8% урона яда'},{k:'evade',e:'💨',n:'Тень',d:'+1.5% уворота'}]};
-const TALMAX=10,talCost=(k,l)=>Math.round(30*Math.pow(1.38,l));
+  common:[{k:'hp',e:'❤️',n:'Здоровье',d:`+${BAL.hero.tal.hp} HP`},{k:'dmg',e:'🗡️',n:'Сила',d:`+${PC(BAL.hero.tal.dmg)}% урона`},{k:'spd',e:'👟',n:'Ловкость',d:`+${PC(BAL.hero.tal.spd)}% скорости бега`},{k:'crit',e:'🎯',n:'Удача',d:`+${PC(BAL.hero.tal.crit)}% крита`}],
+  paladin:[{k:'block',e:'🧱',n:'Стойкость',d:`+${PC(BAL.hero.tal.block)}% шанс блока`},{k:'shield',e:'🛡️',n:'Вера',d:`«Щит веры» +${BAL.hero.tal.shield} с`}],
+  sorc:[{k:'elem',e:'🔥',n:'Стихии',d:`+${PC(BAL.hero.tal.elem)}% урона горения`},{k:'cd',e:'⏳',n:'Мудрость',d:`−${PC(BAL.hero.tal.cd)}% перезарядка умения`}],
+  archer:[{k:'cd',e:'⏳',n:'Выдержка',d:`−${PC(BAL.hero.tal.cd)}% перезарядка умения`},{k:'critM',e:'💥',n:'Точность',d:`+${PC(BAL.hero.tal.critM)}% урона крита`}],
+  thief:[{k:'psn',e:'☠️',n:'Алхимия',d:`+${PC(BAL.hero.tal.psn)}% урона яда`},{k:'evade',e:'💨',n:'Тень',d:`+${BAL.hero.tal.evade*100}% уворота`}]};
+const TALMAX=BAL.hero.talMax,talCost=(k,l)=>BF.talCost(l);
 const SL=[{k:'weapon',n:'Клинок',pl:0,e:'⚔️',ps:'dmg',t:'Оружие'},{k:'helm',n:'Шлем',pl:0,e:'🪖',ps:'hp',t:'Шлем'},{k:'armor',n:'Доспех',pl:0,e:'🥋',ps:'dr',t:'Броня'},
   {k:'boots',n:'Сапоги',pl:1,e:'🥾',ps:'spd',t:'Сапоги'},{k:'amulet',n:'Амулет',pl:0,e:'📿',ps:'crit',t:'Амулет'},{k:'ring',n:'Перстень',pl:0,e:'💍',ps:'rate',t:'Кольцо'}];
-const ST={hp:{n:'Здоровье',b:10,u:' HP',suf:'жизни'},dmg:{n:'Урон',b:4,u:'%',suf:'силы'},spd:{n:'Скорость бега',b:2.5,u:'%',suf:'ветра'},crit:{n:'Шанс крита',b:2,u:'%',suf:'удачи'},
-  rate:{n:'Скорость атаки',b:3,u:'%',suf:'ярости'},dr:{n:'Защита',b:2,u:'%',suf:'стойкости'},regen:{n:'Регенерация',b:.25,u:' HP/с',suf:'исцеления'}};
-const RAR=[{n:'Обычный',c:'#b8b2c4',m:1,x:0,sell:4},{n:'Необычный',c:'#4cd97b',m:1.25,x:1,sell:8},{n:'Редкий',c:'#4da3ff',m:1.55,x:1,sell:16},{n:'Эпический',c:'#b26bff',m:1.9,x:2,sell:32},{n:'Легендарный',c:'#ff9b2e',m:2.3,x:3,sell:65},{n:'Мифический',c:'#ff4d5e',m:2.8,x:3,sell:140}];
+const ST={hp:{n:'Здоровье',u:' HP',suf:'жизни'},dmg:{n:'Урон',u:'%',suf:'силы'},spd:{n:'Скорость бега',u:'%',suf:'ветра'},crit:{n:'Шанс крита',u:'%',suf:'удачи'},
+  rate:{n:'Скорость атаки',u:'%',suf:'ярости'},dr:{n:'Защита',u:'%',suf:'стойкости'},regen:{n:'Регенерация',u:' HP/с',suf:'исцеления'}};
+for(const k in ST)ST[k].b=BAL.items.stat[k];
+const RAR=[{n:'Обычный',c:'#b8b2c4'},{n:'Необычный',c:'#4cd97b'},{n:'Редкий',c:'#4da3ff'},{n:'Эпический',c:'#b26bff'},{n:'Легендарный',c:'#ff9b2e'},{n:'Мифический',c:'#ff4d5e'}];
+RAR.forEach((r,i)=>{r.m=BAL.items.m[i];r.x=BAL.items.extra[i];r.sell=BAL.items.sell[i]});
 const ADJ=[[['Потёртый','Потёртые'],['Простой','Простые']],[['Добротный','Добротные'],['Надёжный','Надёжные']],[['Крепкий','Крепкие'],['Закалённый','Закалённые']],[['Рунический','Рунические'],['Звёздный','Звёздные']],[['Небесный','Небесные'],['Драконий','Драконьи']],[['Мифический','Мифические'],['Божественный','Божественные']]];
-const CHESTS=[{k:'wood',n:'Деревянный сундук',price:120,w:[62,27,9,2,0,0],col:['#8a5a2b','#5e3a1a','#c79a3a']},{k:'iron',n:'Железный сундук',price:380,w:[15,40,30,12,3,0],col:['#6f7c88','#3e4650','#d6dde6']},{k:'gold',n:'Золотой сундук',price:950,w:[0,8,32,38,18,4],col:['#e0b240','#8a6410','#fff3b0']}];
-const LOOTW=[[65,25,8,2,0,0],[45,33,15,6,1,0],[28,36,24,9,3,0],[12,30,32,18,7,1]];
+const CHESTS=[{k:'wood',n:'Деревянный сундук',col:['#8a5a2b','#5e3a1a','#c79a3a']},{k:'iron',n:'Железный сундук',col:['#6f7c88','#3e4650','#d6dde6']},{k:'gold',n:'Золотой сундук',col:['#e0b240','#8a6410','#fff3b0']}];
+CHESTS.forEach((c,i)=>{c.price=BAL.loot.chests[i].price;c.w=BAL.loot.chests[i].w});
+const LOOTW=BAL.loot.bossLoot;
 function wpick(w){let t=w.reduce((a,b)=>a+b,0),r=Math.random()*t;for(let i=0;i<w.length;i++){if((r-=w[i])<0)return i}return 0}
 const CLS_IT={paladin:{weapon:['Меч',0,'⚔️'],helm:['Шлем',0],armor:['Доспех',0],boots:['Сабатоны',1],amulet:['Медальон',0],ring:['Перстень',0]},
   sorc:{weapon:['Посох',0,'🪄'],helm:['Колпак',0,'🎩'],armor:['Балахон',0,'👘'],boots:['Туфли',1],amulet:['Амулет',0],ring:['Перстень',0]},
   archer:{weapon:['Лук',0,'🏹'],helm:['Капюшон',0],armor:['Камзол',0],boots:['Сапоги',1],amulet:['Талисман',0],ring:['Перстень',0]},
   thief:{weapon:['Кинжалы',1,'🔪'],helm:['Капюшон',0],armor:['Плащ',0],boots:['Мокасины',1],amulet:['Оберег',0],ring:['Перстень',0]}};
 function itE(it){const c=it.c&&CLS_IT[it.c]&&CLS_IT[it.c][it.s];return c&&c[2]||SL.find(x=>x.k===it.s).e}
-const BAG=40,invOf=c=>S.inv.filter(i=>i.c===c);
-function rollItem(tier,w,slot,cls){cls=cls||S.cls;const sl=slot?SL.find(x=>x.k===slot):pick(SL),r=wpick(w),R0=RAR[r],st={},CI=CLS_IT[cls][sl.k];
-  const val=(k,f)=>{const v=ST[k].b*R0.m*(1+tier*.12)*(.85+Math.random()*.3)*(f||1);return k==='regen'?Math.max(.1,Math.round(v*10)/10):Math.max(1,Math.round(v))};
-  st[sl.ps]=val(sl.ps);if(sl.k==='armor')st.hp=val('hp',.6);
-  const others=shuffle(Object.keys(ST).filter(k=>!(k in st)));let extra=null;for(let i=0;i<R0.x;i++){const k=others[i];st[k]=val(k,.6);if(!extra)extra=k}
+const BAG=BAL.items.bag,invOf=c=>S.inv.filter(i=>i.c===c);
+function rollItem(tier,w,slot,cls,rf){cls=cls||S.cls;const sl=slot?SL.find(x=>x.k===slot):pick(SL),r=rf!=null?rf:wpick(w),R0=RAR[r],st={},CI=CLS_IT[cls][sl.k];
+  const val=(k,f)=>BF.itemStat(k,r,tier,BF.itemRoll(Math.random),f);
+  st[sl.ps]=val(sl.ps);if(sl.k==='armor')st.hp=val('hp',BAL.items.armorHpF);
+  const others=shuffle(Object.keys(ST).filter(k=>!(k in st)));let extra=null;for(let i=0;i<R0.x;i++){const k=others[i];st[k]=val(k,BAL.items.extraF);if(!extra)extra=k}
   const n=pick(ADJ[r])[CI[1]]+' '+CI[0].toLowerCase()+(extra?' '+ST[extra].suf:'');
   return{u:++S.uid,s:sl.k,r,n,st,t:tier,c:cls}}
 function itemPow(it){let v=0;for(const k in it.st)v+=it.st[k]/ST[k].b;return v}
 function eqOf(cls){return S.eq[cls]||(S.eq[cls]={})}
 function eqStats(cls){const o={};for(const sl of SL){const u=eqOf(cls)[sl.k],it=u&&S.inv.find(i=>i.u===u);if(it)for(const k in it.st)o[k]=(o[k]||0)+it.st[k]}return o}
-function heroStats(cls){const c=CLASSES[cls],cl=S.cl[cls],L=lvlInfo(cl.xp).l-1,t=cl.tal,q=eqStats(cls);
+function heroStats(cls){const cl=S.cl[cls];return BF.heroStats(cls,lvlInfo(cl.xp).l-1,cl.tal,eqStats(cls))}
+function heroStats_old(cls){const c=CLASSES[cls],cl=S.cl[cls],L=lvlInfo(cl.xp).l-1,t=cl.tal,q=eqStats(cls);
   return{max:Math.round(c.hp+L*4+(t.hp||0)*8+(q.hp||0)),dmg:c.dmg*(1+L*.01+(t.dmg||0)*.03+(q.dmg||0)/100),spd:c.spd*(1+(t.spd||0)*.03+(q.spd||0)/100),rate:c.rate/(1+(q.rate||0)/100),
     crit:.05+(c.crit||0)+(t.crit||0)*.02+(q.crit||0)/100,dr:(q.dr||0)/100,regen:q.regen||0,block:(c.block||0)+(t.block||0)*.02,shX:(t.shield||0)*.3,burnM:1+(t.elem||0)*.08,
     cdm:1-(t.cd||0)*.04,critM:2+(t.critM||0)*.1,psnM:1+(t.psn||0)*.08,evade:(t.evade||0)*.015,L:L+1}}
@@ -578,7 +1200,7 @@ function newRun(){
   p.dmgB=p.dmg;p.rateB=p.rate;
   G={dif:DIFFS[S.dg],d:Object.assign({},BIOMES[0],DIFFS[S.dg]),bio:-1,di:S.dg,floor:0,p,en:[],bul:[],items:[],parts:[],texts:[],cookies:0,xp:0,lvl:1,kills:0,state:'play',shake:0,time:0,picks:[],portalLock:true,shopMsg:0,haz:[],rings:[],bolts:[],loot:[]};
   nextFloor()}
-const xpNeed=()=>12+G.lvl*11;
+const xpNeed=()=>BF.runXpNeed(G.lvl);
 function nextFloor(){
   G.floor++;G.bio=pickBiome();G.d=Object.assign({},BIOMES[G.bio],G.dif,{bn:BIOMES[G.bio].n,n:BIOMES[G.bio].n,e:BIOMES[G.bio].e});const last=G.floor===G.d.floors;
   F=genFloor(Math.min(16,8+G.floor+G.di),G.floor);G.rMoves=0;G.raidOff=0;
@@ -601,39 +1223,43 @@ function enterRoom(node,first){
   else if(node.type==='strong'&&!node.cleared)hint('Усиленная комната: враги сильнее, награда выше');
   else if(node.type==='shop')hint('Лавка: подойди к товару, чтобы купить за монеты');
   else if(!node.cleared&&node.type!=='boss')hint('Выход закрыт, пока в комнате есть враги')}
+const SG=BAL.shop.goods;
 const SHOP=[
-  {k:'potion',e:'🧪',n:'Зелье лечения',d:'Сразу восстанавливает 50% здоровья',p0:14},
-  {k:'bigpot',e:'🍷',n:'Большое зелье',d:'Полностью восстанавливает здоровье и снимает эффекты',p0:30},
-  {k:'scroll',e:'📜',n:'Свиток улучшения',d:'Выбери одно улучшение',p0:42},
-  {k:'maxhp',e:'❤️',n:'Сердце',d:'+15 к макс. здоровью',p0:24},
-  {k:'whet',e:'🪨',n:'Точильный камень',d:'+10% урона до конца забега',p0:30},
-  {k:'oil',e:'⚡',n:'Масло для рук',d:'+8% скорость атаки до конца забега',p0:30},
-  {k:'lens',e:'🔍',n:'Линза',d:'+5% шанс крита до конца забега',p0:26},
-  {k:'boots',e:'🥾',n:'Новые сапоги',d:'+8% скорость бега',p0:18},
-  {k:'tonic',e:'🌱',n:'Травяная настойка',d:'+0.5 HP в секунду',p0:24},
-  {k:'charm',e:'🧿',n:'Защитный амулет',d:'Щит на 20 урона, восстанавливается в каждой комнате',p0:34},
-  {k:'resist',e:'🧴',n:'Зелье стойкости',d:'+15% ко всем сопротивлениям эффектам',p0:22},
-  {k:'clock',e:'⏳',n:'Песочные часы',d:'Умение перезаряжается на 10% быстрее',p0:32},
-  {k:'tmap',e:'🗺️',n:'Карта сокровищ',d:'+30% монет с монстров',p0:18},
-  {k:'tome',e:'📘',n:'Книга опыта',d:'Сразу даёт новый уровень и улучшение',p0:46},
-  {k:'chest',e:'🎁',n:'Тайный сундук',d:'Случайный артефакт',p0:72},
-  {k:'feast',e:'🍖',n:'Пир героя',d:'Полное лечение, +30 к макс. здоровью и щит на 40 урона',p0:150},
-  {k:'relic',e:'💎',n:'Древняя реликвия',d:'+20% урона и +10% скорости атаки до конца забега',p0:190}];
+  {k:'potion',e:'🧪',n:'Зелье лечения',d:`Сразу восстанавливает ${PC(SG.potion.heal)}% здоровья`},
+  {k:'bigpot',e:'🍷',n:'Большое зелье',d:'Полностью восстанавливает здоровье и снимает эффекты'},
+  {k:'scroll',e:'📜',n:'Свиток улучшения',d:'Выбери одно улучшение'},
+  {k:'maxhp',e:'❤️',n:'Сердце',d:`+${SG.maxhp.hp} к макс. здоровью`},
+  {k:'whet',e:'🪨',n:'Точильный камень',d:`+${PC(SG.whet.dmg)}% урона до конца забега`},
+  {k:'oil',e:'⚡',n:'Масло для рук',d:`+${PC(SG.oil.asp)}% скорость атаки до конца забега`},
+  {k:'lens',e:'🔍',n:'Линза',d:`+${PC(SG.lens.crit)}% шанс крита до конца забега`},
+  {k:'boots',e:'🥾',n:'Новые сапоги',d:`+${PC(SG.boots.spd)}% скорость бега`},
+  {k:'tonic',e:'🌱',n:'Травяная настойка',d:`+${SG.tonic.regen} HP в секунду`},
+  {k:'charm',e:'🧿',n:'Защитный амулет',d:`Щит на ${SG.charm.bar} урона, восстанавливается в каждой комнате`},
+  {k:'resist',e:'🧴',n:'Зелье стойкости',d:`+${PC(SG.resist.res)}% ко всем сопротивлениям эффектам`},
+  {k:'clock',e:'⏳',n:'Песочные часы',d:`Умение перезаряжается на ${PC(SG.clock.cdm)}% быстрее`},
+  {k:'tmap',e:'🗺️',n:'Карта сокровищ',d:`+${PC(SG.tmap.ckM)}% монет с монстров`},
+  {k:'tome',e:'📘',n:'Книга опыта',d:'Сразу даёт новый уровень и улучшение'},
+  {k:'chest',e:'🎁',n:'Тайный сундук',d:'Случайный артефакт'},
+  {k:'feast',e:'🍖',n:'Пир героя',d:`Полное лечение, +${SG.feast.hp} к макс. здоровью и щит на ${SG.feast.bar} урона`},
+  {k:'relic',e:'💎',n:'Древняя реликвия',d:`+${PC(SG.relic.dmg)}% урона и +${PC(SG.relic.asp)}% скорости атаки до конца забега`}];
 // цена: растёт с этажом и сложностью, а каждая повторная покупка того же товара в забеге дороже на 40%
-const SHOP_DM=[.9,1,1.4,1.85];
-function shopPrice(g){const f=G.floor,nb=(G.bought&&G.bought[g.k])||0;return Math.round(g.p0*1.8*(1+.4*(f-1))*SHOP_DM[G.di||0]*(1+.4*nb))}
+function shopPrice(g){return BF.shopPrice(g.k,G.floor,G.di||0,(G.bought&&G.bought[g.k])||0)}
 function shopApply(pd){const p=G.p;G.bought=G.bought||{};G.bought[pd.k]=(G.bought[pd.k]||0)+1;
-  if(pd.k==='potion')heal(p.max*.5);if(pd.k==='bigpot'){heal(p.max);p.fxs={}}if(pd.k==='maxhp'){p.max+=15;heal(15)}if(pd.k==='scroll')G.picks.push({t:'Свиток улучшения',s:'Выбери улучшение'});
-  if(pd.k==='whet')addDmg(p,.1);if(pd.k==='oil')addAsp(p,.08);if(pd.k==='lens')p.crit+=.05;if(pd.k==='boots')p.spd*=1.08;if(pd.k==='tonic')p.regen=(p.regen||0)+.5;
-  if(pd.k==='charm'){p.barMax=(p.barMax||0)+20;p.bar=p.barMax}if(pd.k==='resist')p.res.all=(p.res.all||0)+.15;if(pd.k==='clock')p.cdm*=.9;if(pd.k==='tmap')p.ckM=(p.ckM||1)+.3;
-  if(pd.k==='feast'){p.max+=30;heal(p.max);p.barMax=(p.barMax||0)+40;p.bar=p.barMax}if(pd.k==='relic'){addDmg(p,.2);addAsp(p,.1)}
+  if(pd.k==='potion')heal(p.max*SG.potion.heal);if(pd.k==='bigpot'){heal(p.max*SG.bigpot.heal);p.fxs={}}if(pd.k==='maxhp'){p.max+=SG.maxhp.hp;heal(SG.maxhp.hp)}if(pd.k==='scroll')G.picks.push({t:'Свиток улучшения',s:'Выбери улучшение'});
+  if(pd.k==='whet')addDmg(p,SG.whet.dmg);if(pd.k==='oil')addAsp(p,SG.oil.asp);if(pd.k==='lens')p.crit+=SG.lens.crit;if(pd.k==='boots')p.spd*=1+SG.boots.spd;if(pd.k==='tonic')p.regen=(p.regen||0)+SG.tonic.regen;
+  if(pd.k==='charm'){p.barMax=(p.barMax||0)+SG.charm.bar;p.bar=p.barMax}if(pd.k==='resist')p.res.all=(p.res.all||0)+SG.resist.res;if(pd.k==='clock')p.cdm*=1-SG.clock.cdm;if(pd.k==='tmap')p.ckM=(p.ckM||1)+SG.tmap.ckM;
+  if(pd.k==='feast'){p.max+=SG.feast.hp;heal(p.max);p.barMax=(p.barMax||0)+SG.feast.bar;p.bar=p.barMax}if(pd.k==='relic'){addDmg(p,SG.relic.dmg);addAsp(p,SG.relic.asp)}
   if(pd.k==='tome'){G.lvl++;G.picks.push({t:`Уровень ${G.lvl}!`,s:'Книга опыта'})}
   if(pd.k==='chest'){const av=ARTIFACTS.filter(a=>!a.boss&&!p.arts.includes(a.id));if(av.length){const A=pick(av);p.arts.push(A.id);A.f(p);banner(`${A.e} ${A.n}`);toast(A.d)}else heal(p.max)}
   for(const q of R.ped)if(q.price&&!q.done){const g=SHOP.find(x=>x.k===q.k);if(g)q.price=shopPrice(g)}}
 function addDmg(p,x){p.dmg+=(p.dmgB||p.dmg)*x}
-function addAsp(p,x){p.asp=(p.asp||0)+x;p.rate=(p.rateB||p.rate)/(1+p.asp)}
-function runPow(){let n=0;for(const k in (G.upc||{}))n+=G.upc[k];return n+(G.p?G.p.arts.length*1.5:0)}
-function scaleM(){const f=(G.floor-1)*(G.d.fs||1),w=runPow(),ramp=Math.min(1,.45+.3*(G.floor-1)),lv=G.dif.lv,X=Math.max(0,(G.metaD||1)/[1,1.3,1.55,1.8][lv]-1),dh=(1+(G.d.hp-1)*ramp)*(1+[0,.3,1,1.5][lv]*X),dd=(1+(G.d.dmg-1)*ramp)*(1+[0,.2,.6,.85][lv]*X);return{hp:dh*(.85+.4*f)*(1+.05*w)*(G.p&&has('cursed')?1.15:1),dmg:dd*(.85+.16*f)*(1+.025*w),w}}
+function addAsp(p,x){p.asp=Math.min(BAL.caps.aspCap,(p.asp||0)+x);p.rate=(p.rateB||p.rate)/(1+p.asp)}
+function runPow(){let n=0;for(const k in (G.upc||{}))n+=G.upc[k];return n+(G.p?G.p.arts.length*BAL.enemy.legacy.artW:0)}
+// индекс прогрессии P: этаж и столбец карты (не зависит от силы героя)
+function curP(){return BF.P(G.floor,RN?RN.gx:0,G.inDark)}
+function scaleM(){const w=runPow(),cur=G.p&&has('cursed')?PR('cursed','mobHp'):1;
+  if(BAL.enemy.mode==='legacy'){const X=Math.max(0,(G.metaD||1)/BAL.hero.expMeta.dmg[G.dif.lv]-1),L=BF.enemyMulLegacy(G.floor,G.di,w,X);return{hp:L.hp*cur,dmg:L.dmg,w,P:curP()}}
+  const P=curP(),M=BF.enemyMul(P,G.di,G.floor),dk=G.inDark?1:0;return{hp:M.hp*cur*(dk?BAL.enemy.darkHp:1),dmg:M.dmg*(dk?BAL.enemy.darkDmg:1),w,P}}
 function mobPool(){return G.d.mobs.slice(0,Math.min(G.d.mobs.length,2+G.floor))}
 function freeSpot(minD){for(let i=0;i<300;i++){const x=rnd(1,R.w-2),y=rnd(1,R.h-2);if(R.t[y*R.w+x]!==1)continue;const px=x*T+T/2,py=y*T+T/2;if(Math.hypot(px-G.p.x,py-G.p.y)>minD)return{x:px,y:py}}return{x:R.cx,y:T*2}}
 // Рейдеры ходят по карте вместе с тобой: каждый твой переход = их ход
@@ -651,12 +1277,12 @@ function raidTick(){if(G.inDark||G.raidOff||!F||!RN)return;G.rMoves=(G.rMoves||0
     F.start.raid=1;F.start.rWarn=0;toast('👹 Рейдеры появились у входа и пошли по твоему следу');raidPlan();return}
   let n=0;for(const r of F.list)if(r.rWarn){r.rWarn=0;if(!r.raid&&!r.cleansed){r.raid=1;n++;if(r.type==='shop'&&!r.visited)r.razed=1}}
   if(n)toast('👹 Рейдеры захватили комнат: '+n+(RN.raid?'. Они настигли тебя!':''));raidPlan()}
-function darkify(){const th=1+.12*(G.raidN||0);for(const e of G.en){e.dk=1;e.hp*=1.8*th;e.max*=1.8*th;e.dmg*=1.5*th;e.xp=0;e.armor=(e.armor||0)*1.5;e.armorMax=(e.armorMax||0)*1.5}}
+function darkify(){const C=BAL.categories.raider,th=1+C.perRaid*(G.raidN||0);for(const e of G.en){e.dk=1;e.hp*=C.hp*th;e.max*=C.hp*th;e.dmg*=C.dmg*th;e.xp=0;e.armor=(e.armor||0)*C.armor;e.armorMax=(e.armorMax||0)*1.5}}
 function goDark(){snd('portal');G.state='trans';fade(()=>{G.saveF={F,RN,bio:G.bio,d:G.d};G.inDark=1;
-  G.d=Object.assign({},DARKW,G.dif,{hp:G.dif.hp*1.6,dmg:G.dif.dmg*1.4,floors:G.floor,bn:DARKW.n,n:DARKW.n,e:DARKW.e,boss:'voidking',mobs:DARKW.mobs});
+  G.d=Object.assign({},DARKW,G.dif,{hp:G.dif.hp*BAL.enemy.darkHp,dmg:G.dif.dmg*BAL.enemy.darkDmg,floors:G.floor,bn:DARKW.n,n:DARKW.n,e:DARKW.e,boss:'voidking',mobs:DARKW.mobs});
   F=genFloor(7,G.floor);banner('🕳️ Тёмный мир');hint('Здесь всё сильнее обычного. В конце ждёт Бездушный король');enterRoom(F.start,true);G.state='play'})}
 function leaveDark(){snd('portal');G.state='trans';fade(()=>{const sv=G.saveF;F=sv.F;RN=sv.RN;G.bio=sv.bio;G.d=sv.d;G.inDark=0;G.darkDone=1;G.raidOff=1;for(const r of F.list)r.raid=0;
-  if(RN.room)RN.room.portals=RN.room.portals.filter(q=>q.k!=='dark');const bonus=100*(1+G.dif.lv);G.cookies+=bonus;enterRoom(RN);banner('Ты вернулся из Тёмного мира · +'+bonus+' 🪙');G.state='play'})}
+  if(RN.room)RN.room.portals=RN.room.portals.filter(q=>q.k!=='dark');const bonus=BAL.economy.darkBonus*(1+G.dif.lv);G.cookies+=bonus;enterRoom(RN);banner('Ты вернулся из Тёмного мира · +'+bonus+' 🪙');G.state='play'})}
 function makeTraps(){const f=G.floor,n=3+Math.min(3,f);for(let i=0;i<n;i++){const s=freeSpot(110);G.traps.push({k:'spike',x:Math.floor(s.x/T)*T+T/2,y:Math.floor(s.y/T)*T+T/2,ph:Math.random()*2.4})}
   for(let i=0;i<(f>=2?1:0)+(f>=4?1:0);i++){const s=freeSpot(150);G.traps.push({k:'turret',x:s.x,y:s.y,t:1.5+i})}
   if(Math.random()<.6)G.traps.push({k:'ball',cx:R.cx,cy:R.cy,R:Math.min(R.w,R.h)*T*.28,a:Math.random()*6,x:R.cx,y:R.cy})}
@@ -666,7 +1292,7 @@ function tickTraps(dt){const p=G.p,m=G.d.dmg*(1+.1*G.floor),safe=has('trapmaster
     else if(tr.k==='turret'){tr.t-=dt;if(tr.t<=0){tr.t=2.6;shoot(tr.x,tr.y,Math.atan2(p.y-tr.y,p.x-tr.x),240,5,5*m,'e','#7be35b',0,'sarrow',{fx:'poison',trap:1})}}
     else if(tr.k==='ball'){tr.a+=dt*1.3;tr.x=tr.cx+Math.cos(tr.a)*tr.R;tr.y=tr.cy+Math.sin(tr.a)*tr.R;if(!safe&&Math.hypot(p.x-tr.x,p.y-tr.y)<p.r+12)hurt(7*m,'bleed',7*m)}}
   for(const b of G.bombs){if(b.f<0){if(Math.hypot(p.x-b.x,p.y-b.y)<24){b.f=1.1;snd('hit')}}else{b.f-=dt;if(b.f<=0){b.done=1;const R0=b.pl?80:110;G.shake=.4;burst(b.x,b.y,'#ffb36b',26);(G.vfx||(G.vfx=[])).push({x:b.x,y:b.y,r:R0,t:.35,m:.35,c:'#ffb36b',w:6});snd('crit');
-      for(const e of G.en.slice())if(e.spawn<=0&&Math.hypot(e.x-b.x,e.y-b.y)<R0+e.r){if(!b.pl&&e.armor>0){const ad=(e.armorMax||e.armor)*.4;e.armor=Math.max(0,e.armor-ad);G.texts.push({x:e.x,y:e.y-e.r-10,t:1.1,s:'−'+Math.round(ad)+' брони',c:'#ffc23d',big:1});if(e.armor<=0){G.texts.push({x:e.x,y:e.y-e.r-26,t:1.2,s:'Броня сбита!',c:'#ffc23d',big:1});if(e.boss&&e.bk&&!e.rage)bossRage(e)}}else hitEnemy(e,p.dmg*(b.pl?3:2),Math.atan2(e.y-b.y,e.x-b.x),220)}
+      for(const e of G.en.slice())if(e.spawn<=0&&Math.hypot(e.x-b.x,e.y-b.y)<R0+e.r){if(!b.pl&&e.armor>0){const ad=(e.armorMax||e.armor)*.4;e.armor=Math.max(0,e.armor-ad);G.texts.push({x:e.x,y:e.y-e.r-10,t:1.1,s:'−'+Math.round(ad)+' брони',c:'#ffc23d',big:1});if(e.armor<=0){G.texts.push({x:e.x,y:e.y-e.r-26,t:1.2,s:'Броня сбита!',c:'#ffc23d',big:1});if(e.boss&&e.bk&&!e.rage)bossRage(e)}}else hitEnemy(e,p.dmg*(b.pl?PR('bombbag','mult'):2),Math.atan2(e.y-b.y,e.x-b.x),220)}
       if(!b.pl&&Math.hypot(p.x-b.x,p.y-b.y)<60)hurt(10*G.d.dmg,null,10)}}}
   G.bombs=G.bombs.filter(b=>!b.done)}
 function drawTraps(){if(!G.traps)return;for(const tr of G.traps){ctx.save();ctx.translate(tr.x,tr.y);
@@ -677,28 +1303,31 @@ function drawTraps(){if(!G.traps)return;for(const tr of G.traps){ctx.save();ctx.
   for(const b of G.bombs||[]){ctx.save();ctx.translate(b.x,b.y);if(SPR.ok&&SPRD.bomb)drawSpr('bomb',b.f>0?Math.floor(G.time*10)%3:0,0,8,1.5,false,b.f>0&&Math.floor(G.time*12)%2?'#ffffff':null,0);else{ctx.fillStyle='#222';ctx.beginPath();ctx.arc(0,0,9,0,7);ctx.fill()}
     if(b.f<0&&!b.pl){ctx.strokeStyle=`rgba(255,194,61,${.4+Math.sin(G.time*6)*.3})`;ctx.lineWidth=2;ctx.beginPath();ctx.arc(0,0,16,0,7);ctx.stroke()}ctx.restore()}}
 function spawnWave(type){
-  const M=scaleM(),n=Math.round((4+rnd(0,2)+G.floor)*G.d.cnt*(type==='strong'?.85:1));
-  for(let i=0;i<n;i++){const k=pick(mobPool()),s=freeSpot(150),e=spawnMob(k,s.x,s.y,M);if(type==='strong'){e.hp=e.max=e.max*1.8;e.dmg*=1.25;e.tough=1;e.armor=e.armorMax=e.armorMax*1.5}}
-  if(type==='elite'){const k=pick(mobPool()),s=freeSpot(170),e=spawnMob(k,s.x,s.y,M);e.elite=true;e.hp=e.max=e.max*4;e.r*=1.5;e.dmg*=1.3;e.n='Минибосс: '+MOBS[k].n;e.xp*=6;e.crown=1;e.armor=e.armorMax=e.armorMax*3}}
+  const M=scaleM(),C=BAL.categories;let ks;
+  if(BAL.threat.mode==='budget'&&BAL.enemy.mode!=='legacy')ks=BF.rollRoom(M.P,G.di,type,mobPool().map(k=>({k,ai:MOBS[k].ai})),Math.random);
+  else{ks=[];const n=BF.legacyCount(G.floor,G.di,type,Math.random);for(let i=0;i<n;i++)ks.push(pick(mobPool()))}
+  for(const k of ks){const s=freeSpot(150),e=spawnMob(k,s.x,s.y,M);if(type==='strong'){const E=C.enhanced;e.hp=e.max=e.max*E.hp;e.dmg*=E.dmg;e.tough=1;e.armor=e.armorMax=e.armorMax*E.armor}}
+  if(type==='elite'){const E=C.miniboss,k=pick(mobPool()),s=freeSpot(170),e=spawnMob(k,s.x,s.y,M);e.elite=true;e.hp=e.max=e.max*E.hp;e.r*=E.r;e.dmg*=E.dmg;e.n='Минибосс: '+MOBS[k].n;e.xp*=BAL.runXp.eliteM;e.crown=1;e.armor=e.armorMax=e.armorMax*E.armor}}
 function spawnMob(k,x,y,M){const b=MOBS[k];const e={kind:k,skin:k,draw:b.draw||k,n:b.n,col:b.col,tint:b.tint,x,y,r:b.r,hp:b.hp*M.hp,max:b.hp*M.hp,dmg:b.dmg*M.dmg,spd:b.spd*(.9+Math.random()*.2),ai:b.ai,xp:b.xp,fxk:b.fx,dodge:b.dodge||0,bcol:b.bcol,rev:b.revive||0,blink:b.blink||0,el:b.el,
   armor:(b.armor||0)*M.hp,armorMax:(b.armor||0)*M.hp,t:.6+Math.random()*1.5,kx:0,ky:0,flash:0,st:0,face:1,ph:Math.random()*9,spawn:.7,lx:0,ly:1,thornT:0,orbT:0,dodgeT:0,fxs:{}};
   const lv=G.dif?G.dif.lv:0;e.lv=lv;
-  if(Math.random()<[0,.15,.3,.45][lv]&&!['fireslime','lavabat','iceskel','iceknight','imp'].includes(k)){const el=pick(['burn','cold','poison']);e.fxk=el;e.elem=el;e.tint=ELC[el];e.bcol=ELC[el];e.n=ELN[el]+' '+e.n.toLowerCase();if(['slime','bat','ghost'].includes(e.draw))e.col=ELC[el];e.hp*=1.15;e.max=e.hp}
+  if(Math.random()<BAL.diffs[lv].ele&&!['fireslime','lavabat','iceskel','iceknight','imp'].includes(k)){const el=pick(['burn','cold','poison']);e.fxk=el;e.elem=el;e.tint=ELC[el];e.bcol=ELC[el];e.n=ELN[el]+' '+e.n.toLowerCase();if(['slime','bat','ghost'].includes(e.draw))e.col=ELC[el];e.hp*=BAL.enemy.eleHp;e.max=e.hp}
   if(lv>=2&&b.ai==='erratic'&&!e.fxk)e.fxk='bleed';
   G.en.push(e);return e}
 function spawnBoss(){
   const M=scaleM(),last=G.floor===G.d.floors;let b;
-  if(last){G.bossK=pick([G.d.boss].concat(BOSS_ALT[G.d.boss]||[]));const B=BOSSES[G.bossK];b={...B,hp:B.hp*G.d.hp*3.6*[.55,.9,1.35,1.7][G.dif.lv]*(1+.08*M.w),dmg:B.dmg*G.d.dmg*1.2*[1,1,1.1,1.2][G.dif.lv]*(1+.03*M.w)}}
-  else{const k=pick(mobPool()),m=MOBS[k];b={skin:k,n:'Страж этажа: '+m.n,draw:m.draw||k,col:m.col,tint:m.tint,hp:620*M.hp*[.6,.85,1,1.1][G.dif.lv],dmg:m.dmg*M.dmg*1.2,spd:m.spd*.7,r:30,fx:m.fx,
+  const BL=BAL.boss.legacy;if(last){G.bossK=pick([G.d.boss].concat(BOSS_ALT[G.d.boss]||[]));const B=BOSSES[G.bossK];b={...B,hp:B.hp*G.d.hp*BL.finalHpK*BL.finalLv[G.dif.lv]*(1+BL.grow*M.w),dmg:B.dmg*G.d.dmg*BL.finalDmgK*BL.finalDmgLv[G.dif.lv]*(1+.03*M.w)}}
+  else{const k=pick(mobPool()),m=MOBS[k];b={skin:k,n:'Страж этажа: '+m.n,draw:m.draw||k,col:m.col,tint:m.tint,hp:BL.guardHp*M.hp*BL.guardLv[G.dif.lv],dmg:m.dmg*M.dmg*1.2,spd:m.spd*.7,r:30,fx:m.fx,
     phases:[{pats:['radial','fan','charge',pick(['shotgun','pulse'])]},{at:.6,pats:['radial','fan','summon','chain3','spiral',pick(['teleport','bonewall','meteor','slimerain'])]},{at:.25,pats:['pulse','cross','chain3','shotgun',pick(['cage','meteor','bonewall'])],fast:1}].slice(0,G.dif.lv>=1?3:2)}}
   {const lv=G.dif.lv,p=G.p;
-   if(G.bdps){const Tt=(last?[30,40,65,80][lv]:[11,13,19,23][lv])*(G.inDark?1.3:1),grow=1+.08*Math.max(0,M.w-(G.bdW||0));b.hp=Math.max(b.hp,G.bdps*grow*Tt)}
-   b.Tt=(last&&(lv>=1||G.inDark)?[30,40,65,80][lv]:0)*(G.inDark?1.3:1);if(last&&b.armorK)b.armor=b.hp*b.armorK;if(last&&G.bossK==='mirror')SKIN.mirror={a:'hero_'+S.cls,h:30,tint:'#3a1a5a'};
-   b.dmg=Math.max(b.dmg,p.max*(last?[.045,.06,.1,.13]:[.03,.045,.075,.095])[lv]*(G.inDark?1.25:1));
+   const S0=BAL.boss,fin=last||G.inDark;
+   if(S0.mode==='legacy'||S0.adaptive){if(G.bdps){const Tt=(last?S0.ttkFinal[lv]:S0.ttkGuard[lv])*S0.uptime*(G.inDark?S0.darkTtkM:1),grow=1+BL.grow*Math.max(0,M.w-(G.bdW||0));b.hp=Math.max(b.hp,G.bdps*grow*Tt)}
+     b.Tt=(last&&(lv>=1||G.inDark)?S0.ttkFinal[lv]*S0.uptime:0)*(G.inDark?S0.darkTtkM:1);b.dmg=Math.max(b.dmg,p.max*(last?S0.dmgFracFinal:S0.dmgFracGuard)[lv]*(G.inDark?S0.darkDmgM:1))}
+   else{const P=BF.P(G.floor,BAL.prog.stepsPerFloor,G.inDark);b.hp=BF.bossHp(S.cls,P,G.di,fin,G.inDark);b.dmg=BF.bossDmg(S.cls,P,G.di,fin,G.inDark,last?G.bossK:(G.inDark?'voidking':b.skin));b.Tt=0}if(last&&b.armorK)b.armor=b.hp*b.armorK;if(last&&G.bossK==='mirror')SKIN.mirror={a:'hero_'+S.cls,h:30,tint:'#3a1a5a'};
    const add=[[lv>=2?'homing':null],['wall',lv>=1?'lines':null],[lv>=1?'homing':null]];
-   b.phases=b.phases.map((P,i)=>{const Q={...P,pats:P.pats.concat((add[i]||[]).filter(Boolean))};if(i===2&&Q.at)Q.at=last?.3:Math.min(Q.at,.2);return Q});}
+   b.phases=b.phases.map((P,i)=>{const Q={...P,pats:P.pats.concat((add[i]||[]).filter(Boolean))};if(i===2&&Q.at)Q.at=last?BAL.boss.phase3At:Math.min(Q.at,BAL.boss.guardPhase3Max);return Q});}
   G.bd=0;G.bdRaw=0;G.btm=0;
-  const e={kind:'boss',skin:last?G.bossK:b.skin,bk:last?G.bossK:null,draw:b.draw,n:b.n,col:b.col,tint:b.tint,x:R.cx,y:T*4,r:b.r,hp:b.hp,max:b.hp,dmg:b.dmg,spd:b.spd,ai:'boss',Tt:b.Tt||0,phases:b.phases,phase:0,pats:b.phases[0].pats,pi:0,xp:30,boss:true,
+  const e={kind:'boss',skin:last?G.bossK:b.skin,bk:last?G.bossK:null,draw:b.draw,n:b.n,col:b.col,tint:b.tint,x:R.cx,y:T*4,r:b.r,hp:b.hp,max:b.hp,dmg:b.dmg,spd:b.spd,ai:'boss',Tt:b.Tt||0,phases:b.phases,phase:0,pats:b.phases[0].pats,pi:0,xp:BAL.runXp.bossXp,boss:true,
     crown:b.draw!=='cerberus'&&b.draw!=='giant',fxk:b.fx,armor:b.armor||0,armorMax:b.armor||0,hardArm:b.hardArm||0,t:1.5,kx:0,ky:0,flash:0,st:0,face:1,ph:0,spawn:1,lx:0,ly:1,thornT:0,orbT:0,dodgeT:0,fxs:{}};
   G.en.push(e);banner(b.n);snd('roar');musPlay('boss')}
 function setupCleared(node){
@@ -711,7 +1340,7 @@ function setupCleared(node){
   if(node.type==='artifact'&&!R.ped.length)addArt(R.cx,R.cy-T*2.5);
   if(node.type==='shop'&&node.razed&&!R.ped.length&&!node.bag){node.bag=1;const g=pick(SHOP.filter(x=>!['chest','relic'].includes(x.k)));R.ped.push({x:R.cx,y:R.cy-T*2.5,k:g.k,e:g.e,n:g.n+' (рюкзак торговца)',d:g.d,price:0});toast('🎒 Рейдеры разорили лавку, но торговец оставил рюкзак')}
   if(node.type==='shop'&&!node.razed&&!R.ped.length){const f=G.floor;
-    const goods=shuffle(SHOP.filter(g=>!(g.k==='chest'&&((G.bought&&G.bought.chest)||0)>=2)&&!(g.k==='relic'&&((G.bought&&G.bought.relic)||0)>=1))).slice(0,4);goods.forEach((g,i)=>R.ped.push({x:R.cx+(i-1.5)*T*2.3,y:R.cy-T*2.5,k:g.k,e:g.e,n:g.n,d:g.d,price:shopPrice(g)}))}
+    const goods=shuffle(SHOP.filter(g=>!(g.k==='chest'&&((G.bought&&G.bought.chest)||0)>=BAL.shop.maxChest)&&!(g.k==='relic'&&((G.bought&&G.bought.relic)||0)>=BAL.shop.maxRelic))).slice(0,BAL.shop.offer);goods.forEach((g,i)=>R.ped.push({x:R.cx+(i-1.5)*T*2.3,y:R.cy-T*2.5,k:g.k,e:g.e,n:g.n,d:g.d,price:shopPrice(g)}))}
   if(R.portals.some(pt=>Math.hypot(G.p.x-pt.x,G.p.y-pt.y)<50))G.portalLock=true}
 function addArt(x,y,bk){
   const own=G.p.arts;let id=bk&&BOSS_ART[bk]&&!own.includes(BOSS_ART[bk])?BOSS_ART[bk]:null;
@@ -722,11 +1351,11 @@ function roomCleared(){snd('clear');if(RN.type==='elite'||RN.type==='boss')sampl
   if(R.waves>0){R.waves--;spawnWave('normal');toast('Новая волна!');return}
   RN.cleared=true;G.traps=[];haptic('heavy');{const p=G.p;if(p.roomHeal)heal(p.max*p.roomHeal);if(p.barMax)p.bar=p.barMax}for(const it of G.items)if(it.k!=='heart')it.vac=1;let msg='Комната зачищена';
   if(RN.raidFight){RN.raid=0;RN.raidFight=0;RN.cleansed=1;G.raidN=(G.raidN||0)+1;G.bul=G.bul.filter(b=>b.from==='p');G.haz=[];G.rings=[];setupCleared(RN);if(G.raidN>=3&&!G.darkDone&&!G.inDark){RN.darkP=1;R.portals.push({x:R.cx+T*2.5,y:R.cy,k:'dark'});banner('🕳️ Открылся портал в Тёмный мир!')}else banner('Рейдеры изгнаны ('+Math.min(G.raidN,3)+'/3)');return}
-  if(RN.type==='elite'){msg='Минибосс повержен! Забери артефакт';G.eliteArt=G.eliteArt||{};const ok=!G.eliteArt[G.floor]&&Math.random()<.5;if(ok)G.eliteArt[G.floor]=1;if(!ok||!addArt(R.cx,R.cy-T*2.5)){msg='Минибосс повержен';G.picks.push({t:'Минибосс повержен',s:'Выбери улучшение'})}}
-  if(RN.type==='strong'){msg='Усиленная комната зачищена!';G.picks.push({t:'Высокая награда',s:'Выбери улучшение'});for(let i=0;i<12;i++)G.items.push({k:'cookie',x:R.cx+rnd(-30,30),y:R.cy+rnd(-30,30),t:0})}
+  if(RN.type==='elite'){msg='Минибосс повержен! Забери артефакт';G.eliteArt=G.eliteArt||{};const ok=!G.eliteArt[G.floor]&&Math.random()<BAL.artRules.eliteChance;if(ok)G.eliteArt[G.floor]=1;if(!ok||!addArt(R.cx,R.cy-T*2.5)){msg='Минибосс повержен';G.picks.push({t:'Минибосс повержен',s:'Выбери улучшение'})}}
+  if(RN.type==='strong'){msg='Усиленная комната зачищена!';G.picks.push({t:'Высокая награда',s:'Выбери улучшение'});for(let i=0;i<BAL.economy.strongRoomCoins;i++)G.items.push({k:'cookie',x:R.cx+rnd(-30,30),y:R.cy+rnd(-30,30),t:0})}
   if(RN.type==='altar'){msg='Алтарь здоровья пробудился';R.ped.push({x:R.cx,y:R.cy-T*2.5,altar:1})}
-  if(RN.type==='boss'){const fin=G.floor===G.d.floors;{const it=rollItem(G.di,LOOTW[G.di]);G.loot.push(it);if(fin)G.loot.push(rollItem(G.di,LOOTW[Math.min(3,G.di+1)]));setTimeout(()=>toast('Добыча: '+it.n),900)}G.picks.push({t:'Босс повержен!',s:'Выбери улучшение. Здоровье восстановлено на 30%'});heal(G.p.max*.3);
-    if(fin||G.floor%2===0)addArt(R.cx,R.cy-T*2.5,fin?G.bossK:null);G.shake=.6;msg=G.inDark?'Бездушный король повержен! Портал назад открыт':fin?'Победа! Забери артефакт и войди в портал':'Портал вниз открыт'}
+  if(RN.type==='boss'){const fin=G.floor===G.d.floors;{const it=rollItem(G.di,LOOTW[G.di]);G.loot.push(it);if(fin)G.loot.push(rollItem(G.di,LOOTW[Math.min(3,G.di+BAL.loot.finalBonusShift)]));setTimeout(()=>toast('Добыча: '+it.n),900)}G.picks.push({t:'Босс повержен!',s:`Выбери улучшение. Здоровье восстановлено на ${PC(BAL.economy.bossHeal)}%`});heal(G.p.max*BAL.economy.bossHeal);
+    if(fin||!BAL.artRules.guardianEvenFloors||G.floor%2===0)addArt(R.cx,R.cy-T*2.5,fin?G.bossK:null);G.shake=.6;msg=G.inDark?'Бездушный король повержен! Портал назад открыт':fin?'Победа! Забери артефакт и войди в портал':'Портал вниз открыт'}
   banner(msg);G.bul=G.bul.filter(b=>b.from==='p');G.haz=[];G.rings=[];setupCleared(RN)}
 
 // ---------- бой ----------
@@ -753,7 +1382,7 @@ function applyFx(t,k,n,dps){
   const D=DOT[k];if(!D)return;F[k]=Math.min(D.max,(F[k]||0)+n);F[k+'T']=D.dur;F[k+'D']=Math.max(F[k+'D']||0,dps||1)}
 function tickFx(t,dt){
   const F=t.fxs;let dmg=0;
-  for(const k in DOT)if(F[k]>0){F[k+'T']-=dt;dmg+=F[k]*F[k+'D']*dt*(t.boss?.5:1);if(F[k+'T']<=0){F[k]=0;F[k+'D']=0}}
+  for(const k in DOT)if(F[k]>0){F[k+'T']-=dt;dmg+=F[k]*F[k+'D']*dt*(t.boss?BAL.boss.dotM:1);if(F[k+'T']<=0){F[k]=0;F[k+'D']=0}}
   if(F.coldT>0){F.coldT-=dt;if(F.coldT<=0)F.cold=0}
   for(const k of['freeze','stun','slow','frImm','stImm','root','dark','fear','invc','rtImm','fearImm','chImm'])if(F[k]>0)F[k]-=dt;
   if(F.chaosT>0){F.chaosT-=dt;if(F.chaosT<=0)F.chaos=0}
@@ -772,52 +1401,52 @@ function fxParts(t){const F=t.fxs,r=t.r||12;
 function bossRage(e){e.rage=1;e.spd*=1.25;e.dodge=Math.max(e.dodge||0,.2);banner(e.n+' в ярости!');snd('roar');G.shake=.5}
 function bossClamp(e){if(!e.boss||!e.phases)return;const P=e.phases[e.phase+1];if(P&&e.hp<e.max*P.at)e.hp=e.max*P.at}
 const F_stun=e=>e.fxs&&(e.fxs.stun>0||e.fxs.freeze>0);
-function hitEnemy(e,dmg,a,kb,el){const h0=e.hp,ar0=e.armor||0;hitEnemy0(e,dmg,a,kb,el);if(G&&e.hp>0&&!e.dead){if(has('roots')&&Math.random()<.08)applyFx(e,'root',.8);if(has('darkblade'))e.fxs.dark=3;if(has('mimemask')&&!e.boss&&Math.random()<.1)e.fxs.fear=1.5}if(G&&(e.boss||e.elite)){G.bd=(G.bd||0)+Math.max(0,h0-Math.max(0,e.hp))+Math.max(0,ar0-(e.armor||0))}}
+function hitEnemy(e,dmg,a,kb,el){const h0=e.hp,ar0=e.armor||0;hitEnemy0(e,dmg,a,kb,el);if(G&&e.hp>0&&!e.dead){if(has('roots')&&Math.random()<PR('roots','chance'))applyFx(e,'root',PR('roots','dur'));if(has('darkblade'))e.fxs.dark=PR('darkblade','dur');if(has('mimemask')&&!e.boss&&Math.random()<PR('mimemask','chance'))e.fxs.fear=PR('mimemask','dur')}if(G&&(e.boss||e.elite)){G.bd=(G.bd||0)+Math.max(0,h0-Math.max(0,e.hp))+Math.max(0,ar0-(e.armor||0))}}
 function hitEnemy0(e,dmg,a,kb=140,el){
-  if(e.hp<=0||e.spawn>0)return;if(e.binv>0){if(!(e.binvT>G.time)){e.binvT=G.time+.4;G.texts.push({x:e.x,y:e.y-e.r-10,t:.6,s:'Неуязвим',c:'#cfd8ff'})}return}const p=G.p,crit=Math.random()<p.crit;if(crit)dmg*=p.critM;if(has('rage')&&p.hp<p.max*.4)dmg*=1.4;dmg=Math.round(dmg*(.9+Math.random()*.2));
-  e.flash=.1;snd(crit?'crit':'hit');if(crit&&has('critheal'))heal(3);if(p.exec&&e.hp<e.max*.3)dmg*=1+p.exec;if(p.bossD&&(e.boss||e.elite))dmg*=1+p.bossD;if(p.first&&e.hp>=e.max)dmg*=1+p.first;if(p.markM){if(e.mark>G.time)dmg*=1+p.markM;e.mark=G.time+3}if(has('lantern')&&(e.fxs.burn>0||e.fxs.poison>0))dmg*=1.25;if(p.backstab&&e.fxs.poison>0)dmg*=1+p.backstab;if(e.fxs.dark>0)dmg*=1.2;if(has('chaosheart'))dmg*=.6+Math.random()*.8;if(p.ssT>G.time)dmg*=1.6;if(p.headshot&&Math.random()<p.headshot){dmg*=3;G.texts.push({x:e.x,y:e.y-e.r-20,t:.8,s:'В голову!',c:'#ff4d5e'})}kb*=p.kbM||1;(G.vfx||(G.vfx=[])).push({x:e.x,y:e.y,r:crit?34:18,t:crit?.3:.18,m:crit?.3:.18,c:crit?'#ffc23d':'#ffffff',w:crit?4:2.5});const f=e.armor>0?0:e.boss?.04:e.elite?.12:Math.min(1,Math.pow(12/e.r,1.5))*(e.tough?.45:1);e.kx+=Math.cos(a)*kb*f;e.ky+=Math.sin(a)*kb*f;
-  if(e.armor>0){const ad=Math.max(1,Math.round(dmg*.6*(p.armorM||1)*(e.hardArm?.4:1)));e.armor-=ad;G.texts.push({x:e.x+rnd(-6,6),y:e.y-e.r-4,t:.7,s:String(ad),c:'#9fb4c8'});burst(e.x,e.y,'#cfe0ee',4);
+  if(e.hp<=0||e.spawn>0)return;if(e.binv>0){if(!(e.binvT>G.time)){e.binvT=G.time+.4;G.texts.push({x:e.x,y:e.y-e.r-10,t:.6,s:'Неуязвим',c:'#cfd8ff'})}return}const p=G.p,crit=Math.random()<p.crit;if(crit)dmg*=p.critM;if(has('rage')&&p.hp<p.max*PR('rage','below'))dmg*=PR('rage','mult');{const DR=BAL.combat.dmgRoll;dmg=Math.round(dmg*(DR[0]+Math.random()*(DR[1]-DR[0])))}
+  e.flash=.1;snd(crit?'crit':'hit');if(crit&&has('critheal'))heal(PR('critheal','heal'));if(p.exec&&e.hp<e.max*.3)dmg*=1+p.exec;if(p.bossD&&(e.boss||e.elite))dmg*=1+p.bossD;if(p.first&&e.hp>=e.max)dmg*=1+p.first;if(p.markM){if(e.mark>G.time)dmg*=1+p.markM;e.mark=G.time+3}if(has('lantern')&&(e.fxs.burn>0||e.fxs.poison>0))dmg*=PR('lantern','mult');if(p.backstab&&e.fxs.poison>0)dmg*=1+p.backstab;if(e.fxs.dark>0)dmg*=BAL.artRules.darkTakesDmg;if(has('chaosheart'))dmg*=PR('chaosheart','min')+Math.random()*(PR('chaosheart','max')-PR('chaosheart','min'));if(p.ssT>G.time)dmg*=PR('shadowstep','mult');if(p.headshot&&Math.random()<p.headshot){dmg*=3;G.texts.push({x:e.x,y:e.y-e.r-20,t:.8,s:'В голову!',c:'#ff4d5e'})}kb*=p.kbM||1;(G.vfx||(G.vfx=[])).push({x:e.x,y:e.y,r:crit?34:18,t:crit?.3:.18,m:crit?.3:.18,c:crit?'#ffc23d':'#ffffff',w:crit?4:2.5});const f=e.armor>0?0:e.boss?.04:e.elite?.12:Math.min(1,Math.pow(12/e.r,1.5))*(e.tough?.45:1);e.kx+=Math.cos(a)*kb*f;e.ky+=Math.sin(a)*kb*f;
+  if(e.armor>0){const ad=Math.max(1,Math.round(dmg*BAL.combat.armorChip*(p.armorM||1)*(e.hardArm?BAL.combat.hardArmChip:1)));e.armor-=ad;G.texts.push({x:e.x+rnd(-6,6),y:e.y-e.r-4,t:.7,s:String(ad),c:'#9fb4c8'});burst(e.x,e.y,'#cfe0ee',4);
     if(e.armor<=0){e.armor=0;G.texts.push({x:e.x,y:e.y-e.r-18,t:1.2,s:'Броня сбита!',c:'#ffc23d',big:1});burst(e.x,e.y,'#cfe0ee',16);if(e.boss&&e.bk&&!e.rage)bossRage(e)}}
-  else{if(e.boss||e.elite)G.bdRaw=(G.bdRaw||0)+dmg;if(e.boss){const lv=G.dif.lv,fin=!!e.bk;dmg=Math.max(1,Math.round(Math.min(dmg,e.max*(fin?[.05,.035,.025,.02]:[.08,.06,.05,.045])[lv])*(1-(fin?[0,.1,.2,.25]:[0,0,.08,.1])[lv])))}e.hp-=dmg;bossClamp(e);G.texts.push({x:e.x+rnd(-6,6),y:e.y-e.r-4,t:.8,s:String(dmg),c:crit?'#ffc23d':'#fff',big:crit});burst(e.x,e.y,crit?'#ffc23d':bloodCol(e),crit?8:4)}
+  else{if(e.boss||e.elite)G.bdRaw=(G.bdRaw||0)+dmg;if(e.boss){const lv=G.dif.lv,fin=!!e.bk;dmg=Math.max(1,Math.round(Math.min(dmg,e.max*(fin?BAL.boss.hitCapFinal:BAL.boss.hitCapGuard)[lv])*(1-(fin?BAL.boss.resFinal:BAL.boss.resGuard)[lv])))}e.hp-=dmg;bossClamp(e);G.texts.push({x:e.x+rnd(-6,6),y:e.y-e.r-4,t:.8,s:String(dmg),c:crit?'#ffc23d':'#fff',big:crit});burst(e.x,e.y,crit?'#ffc23d':bloodCol(e),crit?8:4)}
   const d=p.dmg;
-  if(p.cls==='thief'||has('venom'))applyFx(e,'poison',p.cls==='thief'?(p.psnN||1):1,d*.3*(p.psnM||1));
-  if(el==='fire'||has('flame')||has('cerbfang'))applyFx(e,'burn',1,d*.35*(p.burnM||1));
-  if(p.slowHit)applyFx(e,'slow',1.2);if(p.bleedHit)applyFx(e,'bleed',1,d*.3);
-  if(has('cerbfang'))applyFx(e,'bleed',1,d*.3);
+  if(p.cls==='thief'||has('venom'))applyFx(e,'poison',p.cls==='thief'?(p.psnN||1):1,d*BAL.combat.psnK*(p.psnM||1));
+  if(el==='fire'||has('flame')||has('cerbfang'))applyFx(e,'burn',1,d*BAL.combat.burnK*(p.burnM||1));
+  if(p.slowHit)applyFx(e,'slow',1.2);if(p.bleedHit)applyFx(e,'bleed',1,d*BAL.combat.bleedK);
+  if(has('cerbfang'))applyFx(e,'bleed',1,d*BAL.combat.bleedK);
   if(el==='ice'||has('frost'))applyFx(e,'cold',el==='ice'?(p.iceN||1):1);
-  if(has('storm')&&!G.inCh&&Math.random()<.25){G.inCh=1;chain(e,dmg);G.inCh=0}
+  if(has('storm')&&!G.inCh&&Math.random()<PR('storm','chance')){G.inCh=1;chain(e,dmg);G.inCh=0}
   if(p.life){const h=Math.min(p.life,p.lsB||0);if(h>0){heal(h);p.lsB-=h}}
   if(e.hp<=0)kill(e)}
 const bloodCol=e=>e.draw==='slime'?e.col:e.draw==='ghost'?'#cfe3ff':e.draw==='skel'?e.col:e.kind==='iceknight'?'#9fd4ff':'#b8233a';
 function kill(e){
   if(e.dead)return;if(e.rev>0&&!e.boss){e.rev--;e.hp=e.max*.5;e.spawn=1.2;e.fxs={};G.texts.push({x:e.x,y:e.y-e.r-12,t:1,s:'Восстал!',c:'#e9e3cf'});return}(G.vfx||(G.vfx=[])).push({x:e.x,y:e.y,r:e.r*3,t:.35,m:.35,c:'#ffe2b0',w:5});e.dead=1;snd(e.boss?'bossdie':'kill');if(e.boss)musPlay('dungeon');G.kills++;const i=G.en.indexOf(e);if(i>=0)G.en.splice(i,1);burst(e.x,e.y,bloodCol(e),14);splat(e.x,e.y,bloodCol(e));haptic(e.boss?'heavy':'light');
-  const ck=e.dk?1:Math.round((e.boss?25:e.elite?10:e.tough?rnd(2,3):rnd(1,2))*(G.p.ckM||1));for(let i=0;i<ck;i++)G.items.push({k:'cookie',x:e.x+rnd(-14,14),y:e.y+rnd(-14,14),t:0});
-  const xv=Math.ceil(e.xp*(1+G.floor*.15)*(e.tough?1.5:1)*(has('slimecrown')?1.5:1)*(G.p.xpM||1)),n=Math.min(6,xv);for(let i=0;i<n;i++)G.items.push({k:'xp',v:xv/n,x:e.x+rnd(-12,12),y:e.y+rnd(-12,12),t:0});
-  if(!e.boss&&Math.random()<.05)G.items.push({k:'heart',x:e.x,y:e.y,t:0});
-  {const p=G.p;if(has('soul'))p.skT=Math.max(0,p.skT-.6);if(has('heartstone'))heal(3);if(has('vampcape'))heal(p.max*.01);if(has('midas'))for(let i=0;i<2;i++)G.items.push({k:'cookie',x:e.x+rnd(-14,14),y:e.y+rnd(-14,14),t:0,vac:RN&&RN.cleared?1:0});
-   if(has('pcloud')){for(let i=0;i<10;i++)G.parts.push({x:e.x+rnd(-20,20),y:e.y+rnd(-14,14),vx:rnd(-20,20),vy:-20,t:.8,c:'#7be35b',sz:5});for(const m of G.en)if(m!==e&&Math.hypot(m.x-e.x,m.y-e.y)<80+m.r)applyFx(m,'poison',2,p.dmg*.3)}}
+  const CC=BAL.economy.killCoins,ck=e.dk?CC.raider:Math.round((e.boss?CC.boss:e.elite?CC.elite:e.tough?rnd(CC.tough[0],CC.tough[1]):rnd(CC.normal[0],CC.normal[1]))*(G.p.ckM||1));for(let i=0;i<ck;i++)G.items.push({k:'cookie',x:e.x+rnd(-14,14),y:e.y+rnd(-14,14),t:0});
+  const xv=Math.ceil(e.xp*(1+G.floor*BAL.runXp.floorK)*(e.tough?BAL.runXp.toughM:1)*(has('slimecrown')?PR('slimecrown','xp'):1)*(G.p.xpM||1)),n=Math.min(BAL.runXp.maxOrbs,xv);for(let i=0;i<n;i++)G.items.push({k:'xp',v:xv/n,x:e.x+rnd(-12,12),y:e.y+rnd(-12,12),t:0});
+  if(!e.boss&&Math.random()<BAL.loot.heartChance)G.items.push({k:'heart',x:e.x,y:e.y,t:0});
+  {const p=G.p;if(has('soul'))p.skT=Math.max(0,p.skT-PR('soul','cd'));if(has('heartstone'))heal(PR('heartstone','heal'));if(has('vampcape'))heal(p.max*PR('vampcape','heal'));if(has('midas'))for(let i=0;i<PR('midas','coins');i++)G.items.push({k:'cookie',x:e.x+rnd(-14,14),y:e.y+rnd(-14,14),t:0,vac:RN&&RN.cleared?1:0});
+   if(has('pcloud')){for(let i=0;i<10;i++)G.parts.push({x:e.x+rnd(-20,20),y:e.y+rnd(-14,14),vx:rnd(-20,20),vy:-20,t:.8,c:'#7be35b',sz:5});for(const m of G.en)if(m!==e&&Math.hypot(m.x-e.x,m.y-e.y)<PR('pcloud','radius')+m.r)applyFx(m,'poison',PR('pcloud','stacks'),p.dmg*BAL.combat.psnK)}}
   if(e.boss){for(const m of G.en){m.dead=1;burst(m.x,m.y,'#aaa',8)}G.en=[];G.haz=[];G.rings=[];G.warn=[]}
   if(e.lv>=1&&e.fxk==='burn'&&!e.boss)G.haz.push({x:e.x,y:e.y,r:26,t:3,k:'fire'});
   if(e.lv>=2&&e.draw==='slime'&&!e.small&&!e.boss&&!e.elite){for(let i=0;i<2;i++){const c=spawnMob(e.kind,e.x+(i?10:-10),e.y,{hp:1,dmg:1});Object.assign(c,{hp:e.max*.35,max:e.max*.35,dmg:e.dmg*.7,r:e.r*.7,small:1,spawn:.15,xp:1,fxk:e.fxk,tint:e.tint,elem:e.elem,col:e.col,n:e.n,armor:0,armorMax:0})}}
   if(!G.en.length)roomCleared();
-  else if(has('blast')&&!e.boss){burst(e.x,e.y,'#ff9a3d',18);for(const m of G.en.slice())if(Math.hypot(m.x-e.x,m.y-e.y)<80+m.r)hitEnemy(m,G.p.dmg*.8,Math.atan2(m.y-e.y,m.x-e.x),200)}}
+  else if(has('blast')&&!e.boss){burst(e.x,e.y,'#ff9a3d',18);for(const m of G.en.slice())if(Math.hypot(m.x-e.x,m.y-e.y)<PR('blast','radius')+m.r)hitEnemy(m,G.p.dmg*PR('blast','mult'),Math.atan2(m.y-e.y,m.x-e.x),200)}}
 function hurt(d,fxk,src){
   const p=G.p;if(p.inv>0||p.dashing>0||G.state!=='play')return false;
-  if(Math.min(.6,p.evade||0)>Math.random()){p.inv=.3;G.texts.push({x:p.x,y:p.y-22,t:.8,s:'Уворот',c:'#9ad'});return false}
-  if(has('ward')&&!(p.wardAt>G.time)){p.wardAt=G.time+10;p.inv=.4;G.texts.push({x:p.x,y:p.y-22,t:.9,s:'Оберег!',c:'#8fd8ff'});burst(p.x,p.y,'#8fd8ff',12);return false}
-  if(p.block&&Math.random()<p.block){p.inv=.3;G.texts.push({x:p.x,y:p.y-22,t:.8,s:'Блок!',c:'#ffd36b'});burst(p.x,p.y,'#ffd36b',6);return false}
-  if(p.fxs.dark>0)d*=1.2;if(p.shield>0)d*=.2;d*=1-Math.min(.6,p.dr||0);
+  if(BF.effEvade(p)>Math.random()){p.inv=.3;G.texts.push({x:p.x,y:p.y-22,t:.8,s:'Уворот',c:'#9ad'});return false}
+  if(has('ward')&&!(p.wardAt>G.time)){p.wardAt=G.time+PR('ward','cd');p.inv=.4;G.texts.push({x:p.x,y:p.y-22,t:.9,s:'Оберег!',c:'#8fd8ff'});burst(p.x,p.y,'#8fd8ff',12);return false}
+  if(p.block&&Math.random()<BF.effBlock(p)){p.inv=.3;G.texts.push({x:p.x,y:p.y-22,t:.8,s:'Блок!',c:'#ffd36b'});burst(p.x,p.y,'#ffd36b',6);return false}
+  if(p.fxs.dark>0)d*=BAL.combat.darkTaken;if(p.shield>0)d*=1-BAL.combat.shieldDR;d*=1-BF.effDR(p);
   if(p.bar>0){const ab=Math.min(p.bar,d);p.bar-=ab;d-=ab;burst(p.x,p.y,'#5ac8ff',5);if(d<1){p.inv=.3;G.texts.push({x:p.x,y:p.y-22,t:.7,s:'Барьер',c:'#5ac8ff'});return false}}
   if(p.revOn)p.revenge=1;
-  d=Math.max(1,Math.round(d));p.hp-=d;p.inv=.65;snd('hurt');p.hurt=.2;G.shake=.25;haptic('medium');
+  d=Math.max(1,Math.round(d));p.hp-=d;p.inv=BAL.combat.invHit;snd('hurt');p.hurt=.2;G.shake=.25;haptic('medium');
   G.texts.push({x:p.x,y:p.y-20,t:.8,s:'-'+d,c:'#ff4d5e'});
-  if(fxk&&!(p.shield>0))applyFx(p,fxk,1,(src||d)*.2);if(has('gildring'))G.cookies=Math.max(0,G.cookies-3);
-  if(p.hp>0&&has('secondwind')&&!p.swUsed&&p.hp<p.max*.3){p.swUsed=1;heal(p.max*.35);banner('Второе дыхание!');burst(p.x,p.y,'#4cd97b',20)}
+  if(fxk&&!(p.shield>0))applyFx(p,fxk,1,(src||d)*.2);if(has('gildring'))G.cookies=Math.max(0,G.cookies-PR('gildring','loss'));
+  if(p.hp>0&&has('secondwind')&&!p.swUsed&&p.hp<p.max*PR('secondwind','below')){p.swUsed=1;heal(p.max*PR('secondwind','heal'));banner('Второе дыхание!');burst(p.x,p.y,'#4cd97b',20)}
   if(p.hp<=0)playerDown();return true}
 function playerDown(){const p=G.p;if(p.revive){p.revive--;p.hp=Math.round(p.max/2);p.inv=2;p.fxs={};banner('Перо феникса спасло тебя!');burst(p.x,p.y,'#ff9a3d',30);return}p.hp=0;endRun(false)}
 function burst(x,y,col,n){for(let i=0;i<n;i++){const a=Math.random()*6.28,s=40+Math.random()*150;G.parts.push({x,y,vx:Math.cos(a)*s,vy:Math.sin(a)*s,t:.35+Math.random()*.35,c:col,sz:2+Math.random()*2.5})}}
 function chain(src,dmg,n){if(n===undefined)n=G.p.chainN||0;let best=null,bd=140;for(const e of G.en){if(e===src||e.spawn>0||e.hp<=0)continue;const d=Math.hypot(e.x-src.x,e.y-src.y);if(d<bd){bd=d;best=e}}
-  if(best){G.bolts.push({x1:src.x,y1:src.y,x2:best.x,y2:best.y,t:.15});hitEnemy(best,dmg*.6,Math.atan2(best.y-src.y,best.x-src.x),80);if(n>0)chain(best,dmg,n-1)}}
+  if(best){G.bolts.push({x1:src.x,y1:src.y,x2:best.x,y2:best.y,t:.15});hitEnemy(best,dmg*BAL.combat.chainK,Math.atan2(best.y-src.y,best.x-src.x),80);if(n>0)chain(best,dmg,n-1)}}
 
 function attack(){
   const p=G.p,c=CLASSES[p.cls],melee=c.kind==='melee',t=nearest(melee?c.range*(1+p.multi*.2+p.pierce*.15)+14:c.range*(p.rangeM||1));if(!t)return false;
@@ -830,7 +1459,7 @@ function attack(){
     if(hits){G.stop=.035;G.shake=Math.max(G.shake,.08);haptic('light')}}
   else{p.atkN=(p.atkN||0)+1;if(p.burstN&&p.atkN%4===0){const el2=ELEM[p.el||0];for(let i=0;i<8;i++)shoot(p.x,p.y,i/8*6.283,c.ps,7,p.dmg*p.burstN,'p',el2.c,0,p.cls,{el:el2.k})}const n=1+p.multi,el=p.cls==='sorc'?ELEM[p.el]:null,st=Math.min(.14,.7/n),md=p.dmg*(1+.65*(n-1))/n;for(let i=0;i<n;i++)shoot(p.x+Math.cos(a)*10,p.y+Math.sin(a)*10,a+(i-Math.floor((n-1)/2))*st,c.ps*(p.rangeM||1),c.pr,md,'p',el?el.c:c.pc,p.pierce,p.cls,el?{el:el.k}:null)}
   return true}
-function skill(){const p=G.p,c=CLASSES[p.cls];if(p.skT>0)return;p.skT=c.cd*p.cdm;castSkill(false);if(has('echo'))p.echoT=.6}
+function skill(){const p=G.p,c=CLASSES[p.cls];if(p.skT>0)return;p.skT=c.cd*BF.effCdm(p);castSkill(false);if(has('echo'))p.echoT=PR('echo','delay')}
 function castSkill(echo){
   const p=G.p,c=CLASSES[p.cls],U=p.ultM||1;haptic('heavy');snd('skill');
   if(p.cls==='paladin'){if(echo||p.shield>0){shieldBash();return}p.shield=3+(p.shX||0);toast('Щит веры!')}
@@ -838,18 +1467,18 @@ function castSkill(echo){
   if(p.cls==='thief'){p.dashing=.18;p.dashHit=new Set();p.inv=.3;const a=p.aim,nn=7+(p.fanN||0);for(let i=0;i<nn;i++)shoot(p.x,p.y,a+(i-Math.floor((nn-1)/2))*Math.min(.13,1.2/nn),c.ps,5,p.dmg*1.5*U,'p',c.pc,1+p.pierce,'thief',{psn:2})}
   if(p.cls==='archer'){const a=p.aim,nn=7+(p.volN||0);for(let i=0;i<nn;i++)shoot(p.x,p.y,a+(i-Math.floor((nn-1)/2))*Math.min(.09,1/nn),c.ps,4,p.dmg*1.1*U,'p',c.pc,2+p.pierce,'archer')}}
 function shieldBash(){const p=G.p;p.bash=.35;G.shake=.2;burst(p.x,p.y,'#ffd36b',20);if(p.bashHeal)heal(p.max*.15);for(const e of G.en.slice()){if(Math.hypot(e.x-p.x,e.y-p.y)-e.r<90*(p.bashR||1)){applyFx(e,'stun',1.2);hitEnemy(e,p.dmg*1.6*(p.bashM||1)*(p.ultM||1),Math.atan2(e.y-p.y,e.x-p.x),360)}}}
-function dash(){const p=G.p;if(p.dashC<=0)return;p.dashC--;p.dashCd=Math.max(.85,p.dashCd);if(p.dashT<=0)p.dashT=p.dashCd;if(p.smoke)for(const e of G.en)if(Math.hypot(e.x-p.x,e.y-p.y)<95+e.r)applyFx(e,'stun',.6);p.dashing=.16;p.dashHit=new Set();if(has('shadowstep'))p.ssT=G.time+1.2;if(has('phase'))p.inv=Math.max(p.inv,.45);burst(p.x,p.y,'#9ad',8);haptic();snd('dash')}
+function dash(){const p=G.p;if(p.dashC<=0)return;p.dashC--;p.dashCd=Math.max(.85,p.dashCd);if(p.dashT<=0)p.dashT=p.dashCd;if(p.smoke)for(const e of G.en)if(Math.hypot(e.x-p.x,e.y-p.y)<95+e.r)applyFx(e,'stun',.6);p.dashing=.16;p.dashHit=new Set();if(has('shadowstep'))p.ssT=G.time+PR('shadowstep','dur');if(has('phase'))p.inv=Math.max(p.inv,PR('phase','inv'));burst(p.x,p.y,'#9ad',8);haptic();snd('dash')}
 
-function bossAct(e,a,d){
+function warnScale(w0){const k=BAL.boss.warnM[G.dif.lv]||1;if(G.warn&&k!==1)for(let i=w0;i<G.warn.length;i++){G.warn[i].t*=k;G.warn[i].m*=k}}
+function bossAct(e,a,d){const w0=(G.warn||[]).length;
   const P=e.phases[e.phase],rage=e.phase>0;let pat=e.pats[e.pi++%e.pats.length];
-  {const lv=G.dif.lv,fin=e.phases.length>=3&&e.phase===e.phases.length-1;e.t=(rage?1.0:1.5)*(fin?.88*(1-.08*lv):(P.fast?.8:1)*(1-.1*lv))}
-  if(e.rage)e.t*=.75;
+  {const lv=G.dif.lv,fin=e.phases.length>=3&&e.phase===e.phases.length-1;e.t=BF.bossCd(rage,P.fast,fin,lv,e.rage)}
   if(pat==='swing'&&d>230)pat='stomp';
   if(pat==='bombs'){for(let i=0;i<3;i++){const s=freeSpot(90);G.bombs.push({x:s.x,y:s.y,f:-1})}if(!G.bombTip){G.bombTip=1;hint('Наступи на бомбу рядом с Тогридом: взрыв сбивает его броню')}e.t=Math.max(e.t,.8)}
   if(pat==='rift'){e.rift=7;e.riftT=0}
   if(pat==='gravity'){e.grav=2.4;e.gT=0;banner('Притяжение!')}
   if(pat==='clones'){const M=scaleM();for(let i=0;i<2;i++){const s=freeSpot(140);spawnMob('darcher',s.x,s.y,M);const m=G.en[G.en.length-1];if(m&&m!==e){m.dkT=1;m.xp=0}}}
-  if(pat==='blackhole'){shoot(e.x,e.y,a,70,16,e.dmg*1.5,'e','#3a0060',0,null,{home:1,life:4,bh:1,fx:'dark'})}
+  if(pat==='blackhole'){shoot(e.x,e.y,a,70,16,e.dmg*BAL.boss.pat.blackhole,'e','#3a0060',0,null,{home:1,life:4,bh:1,fx:'dark'})}
   if(pat==='grid'){const hz=Math.random()<.5,gap=Math.random();for(let l=0;l<4;l++){const pos=(l+.5)/4;for(let k=0;k<16;k++){if(Math.abs(k/16-gap)<.1)continue;const x=hz?k/16*R.w*T+T/2:pos*R.w*T,y=hz?pos*R.h*T:k/16*R.h*T+T/2;G.warn.push({x,y,r:22,t:1.2,m:1.2,dmg:e.dmg,fx:'dark',c:'#8a2aff'})}}e.t=Math.max(e.t,1.3)}
   if(pat==='darkpulse'){G.rings.push({x:e.x,y:e.y,r:e.r,v:230,max:420,stun:0,dark:1,hit:false});const n=14;for(let i=0;i<n;i++)shoot(e.x,e.y,i/n*6.283,140,7,e.dmg,'e','#7a5aff',0,null,{fx:'dark'})}
   if(pat==='mimic'){const n=Math.min(9,3+Math.round((G.p.multi||0)*2));for(let i=0;i<n;i++)shoot(e.x,e.y,a+(i-(n-1)/2)*.16,270,6,e.dmg,'e','#9a6bff',0,'sarrow',{fx:'dark'})}
@@ -857,28 +1486,29 @@ function bossAct(e,a,d){
   if(pat==='fan'){e.vol=rage?4:3;e.volT=0}
   if(pat==='spiral'){e.spi=rage?2.6:2;e.spa=Math.random()*6.28;e.spT=0}
   if(pat==='charge'){e.st=1;e.t=.65;e.ca=a}
-  if(pat==='summon'){const M=scaleM();for(let i=0;i<(rage?4:3)+(G.dif.lv>=2?1:0);i++){const s=freeSpot(120);spawnMob(pick(mobPool()),s.x,s.y,M)}}
+  if(pat==='summon'){const M=scaleM();{const SM=BAL.boss.summon;for(let i=0;i<SM.base+(rage?SM.rage:0)+(G.dif.lv>=2?SM.hardBonus:0);i++){const s=freeSpot(120);spawnMob(pick(mobPool()),s.x,s.y,M)}}}
   if(pat==='fireball'){for(let i=-1;i<=1;i++)shoot(e.x,e.y,a+i*.25,210,9,e.dmg,'e','#ff7a1a',0,'fire',{puddle:1,fx:'burn'})}
   if(pat==='triple'){for(let h=-1;h<=1;h++)for(let i=-1;i<=1;i++)shoot(e.x+h*22,e.y-12,a+h*.45+i*.12,200,8,e.dmg,'e','#ff7a1a',0,'fire',{puddle:Math.random()<.35,fx:'burn'});G.shake=.15}
   if(pat==='tail'){for(let i=0;i<24;i++)shoot(e.x,e.y,i/24*6.283,150,6,e.dmg,'e','#ff3b4b',0,null,{fx:'bleed',life:1.1})}
   if(pat==='swing'){e.st=3;e.t=.7;e.ca=a}
   if(pat==='stomp'){for(let i=-1;i<=1;i++)shoot(e.x,e.y,a+i*.18,250,11,e.dmg,'e','#cfe9ff',0,'shard',{fx:P.cold?'cold':null});G.shake=.3}
   if(pat==='shout'){G.rings.push({x:e.x,y:e.y,r:e.r,v:260,max:380,cold:!!P.cold,stun:.8,hit:false});G.shake=.3}
-  if(pat==='throw'){shoot(e.x,e.y,a,210,15,e.dmg*1.3,'e','#f4fbff',0,'snow',{fx:'cold',fx2:2,stun:.8})}
-  if(pat==='meteor'){const n=rage?6:4;for(let i=0;i<n;i++){const s=i===0?{x:G.p.x,y:G.p.y}:{x:G.p.x+rnd(-170,170),y:G.p.y+rnd(-130,130)};if(i&&blocked(s.x,s.y,10))continue;G.warn.push({x:s.x,y:s.y,r:44,t:1.1+i*.12,m:1.1+i*.12,dmg:e.dmg*1.4,fx:e.fxk||'burn',haz:'fire',c:'#ff7a1a'})}}
-  if(pat==='blizzard'){for(let i=0;i<(rage?8:6);i++){const s=i===0?{x:G.p.x,y:G.p.y}:freeSpot(0);G.warn.push({x:s.x,y:s.y,r:52,t:1.3+i*.08,m:1.3+i*.08,dmg:e.dmg*1.1,fx:'cold',fx2:2,c:'#8fd8ff'})}}
+  if(pat==='throw'){shoot(e.x,e.y,a,210,15,e.dmg*BAL.boss.pat.throw,'e','#f4fbff',0,'snow',{fx:'cold',fx2:2,stun:.8})}
+  if(pat==='meteor'){const n=rage?6:4;for(let i=0;i<n;i++){const s=i===0?{x:G.p.x,y:G.p.y}:{x:G.p.x+rnd(-170,170),y:G.p.y+rnd(-130,130)};if(i&&blocked(s.x,s.y,10))continue;G.warn.push({x:s.x,y:s.y,r:44,t:1.1+i*.12,m:1.1+i*.12,dmg:e.dmg*BAL.boss.pat.meteor,fx:e.fxk||'burn',haz:'fire',c:'#ff7a1a'})}}
+  if(pat==='blizzard'){for(let i=0;i<(rage?8:6);i++){const s=i===0?{x:G.p.x,y:G.p.y}:freeSpot(0);G.warn.push({x:s.x,y:s.y,r:52,t:1.3+i*.08,m:1.3+i*.08,dmg:e.dmg*BAL.boss.pat.blizzard,fx:'cold',fx2:2,c:'#8fd8ff'})}}
   if(pat==='slimerain'){for(let i=0;i<5;i++){const s=i===0?{x:G.p.x,y:G.p.y}:{x:G.p.x+rnd(-160,160),y:G.p.y+rnd(-120,120)};if(i&&blocked(s.x,s.y,10))continue;G.warn.push({x:s.x,y:s.y,r:38,t:1+i*.15,m:1+i*.15,dmg:e.dmg,fx:e.fxk,haz:'slime',c:'#7be35b'})}}
   if(pat==='beam'||pat==='beam2'){const n=pat==='beam2'?(rage&&P.fast?4:3):1,dir=Math.random()<.5?1:-1;e.bm={a:a-dir*(n===1?1:.4),w:dir*(n===1?.95:.7),n,t:2.8,warm:.8};e.t=3.4;snd('roar')}
   if(pat==='teleport'){burst(e.x,e.y,e.col,24);const s=freeSpot(170);e.x=s.x;e.y=s.y;burst(e.x,e.y,e.col,24);e.flash=.2;e.st=0;const n=rage?16:12;for(let i=0;i<n;i++)shoot(e.x,e.y,i/n*6.283,150,7,e.dmg,'e','#c77dff',0,null,{fx:e.fxk});e.t=rage?.9:1.3}
   if(pat==='shotgun'){for(let i=0;i<13;i++)shoot(e.x,e.y,a+rnd(-45,45)/100,150+Math.random()*150,7,e.dmg,'e','#ff4d7a',0,null,{fx:e.fxk});G.shake=.15}
   if(pat==='pulse'){e.pul=rage?4:3;e.pulT=0}
-  if(pat==='homing'){const n=rage?4:3;for(let i=0;i<n;i++)shoot(e.x,e.y,a+(i-(n-1)/2)*.55,105,9,e.dmg*1.1,'e','#d07bff',0,null,{home:1,life:4,fx:e.fxk});snd('roar')}
-  if(pat==='lines'){const ang=Math.random()*1.57;for(const q of [ang,ang+1.5708])for(let j=-5;j<=5;j++){const x=G.p.x+Math.cos(q)*j*42,y=G.p.y+Math.sin(q)*j*42;if(blocked(x,y,6))continue;G.warn.push({x,y,r:26,t:1.15+Math.abs(j)*.05,m:1.15+Math.abs(j)*.05,dmg:e.dmg*1.2,fx:e.fxk,c:'#ffb13a'})}}
+  if(pat==='homing'){const n=rage?4:3;for(let i=0;i<n;i++)shoot(e.x,e.y,a+(i-(n-1)/2)*.55,105,9,e.dmg*BAL.boss.pat.homing,'e','#d07bff',0,null,{home:1,life:4,fx:e.fxk});snd('roar')}
+  if(pat==='lines'){const ang=Math.random()*1.57;for(const q of [ang,ang+1.5708])for(let j=-5;j<=5;j++){const x=G.p.x+Math.cos(q)*j*42,y=G.p.y+Math.sin(q)*j*42;if(blocked(x,y,6))continue;G.warn.push({x,y,r:26,t:1.15+Math.abs(j)*.05,m:1.15+Math.abs(j)*.05,dmg:e.dmg*BAL.boss.pat.lines,fx:e.fxk,c:'#ffb13a'})}}
   if(pat==='wall'){const n=19,g=4+Math.floor(Math.random()*(n-8)),ux=-Math.sin(a),uy=Math.cos(a);for(let i=0;i<n;i++){if(i>=g&&i<g+3)continue;const o=(i-(n-1)/2)*26;shoot(e.x+ux*o,e.y+uy*o,a,135+G.dif.lv*12,7,e.dmg,'e','#ff6b3d',0,null,{fx:e.fxk,life:6})}G.shake=.12}
   if(pat==='cross'){e.crs=2.2;e.crT=0;e.ca=Math.random()*1.57}
   if(pat==='chain3'){e.st=1;e.t=.5;e.ca=a;e.chN=2}
-  if(pat==='cage'){const R0=120;for(let i=0;i<8;i++){const aa=i/8*6.283;G.warn.push({x:G.p.x+Math.cos(aa)*R0,y:G.p.y+Math.sin(aa)*R0*.8,r:50,t:1.2,m:1.2,dmg:e.dmg*1.2,fx:e.fxk,c:'#ff4d7a'})}G.warn.push({x:G.p.x,y:G.p.y,r:58,t:2.2,m:2.2,dmg:e.dmg*1.5,fx:e.fxk,c:'#ff4d7a'})}
-  if(pat==='bonewall'){const n=30,g=Math.floor(Math.random()*n);for(let i=0;i<n;i++){if(Math.abs(i-g)<3||Math.abs(i-g)>n-3)continue;shoot(e.x,e.y,i/n*6.283,rage?140:115,6,e.dmg,'e','#e8e0ff',0,'bone',{fx:e.fxk,life:4})}}}
+  if(pat==='cage'){const R0=120;for(let i=0;i<8;i++){const aa=i/8*6.283;G.warn.push({x:G.p.x+Math.cos(aa)*R0,y:G.p.y+Math.sin(aa)*R0*.8,r:50,t:1.2,m:1.2,dmg:e.dmg*BAL.boss.pat.cage,fx:e.fxk,c:'#ff4d7a'})}G.warn.push({x:G.p.x,y:G.p.y,r:58,t:2.2,m:2.2,dmg:e.dmg*BAL.boss.pat.cageCenter,fx:e.fxk,c:'#ff4d7a'})}
+  if(pat==='bonewall'){const n=30,g=Math.floor(Math.random()*n);for(let i=0;i<n;i++){if(Math.abs(i-g)<3||Math.abs(i-g)>n-3)continue;shoot(e.x,e.y,i/n*6.283,rage?140:115,6,e.dmg,'e','#e8e0ff',0,'bone',{fx:e.fxk,life:4})}}
+  warnScale(w0)}
 function bossBeams(e,dt){const b=e.bm;if(!b)return;b.t-=dt;if(b.t<=0){e.bm=null;return}if(b.warm>0){b.warm-=dt;return}b.a+=b.w*dt;const p=G.p;
   for(let i=0;i<b.n;i++){const ang=b.a+i/b.n*6.283,ux=Math.cos(ang),uy=Math.sin(ang),dx=p.x-e.x,dy=p.y-e.y,pr=dx*ux+dy*uy;if(pr<e.r||pr>beamLen(e,ang))continue;if(Math.abs(dx*uy-dy*ux)<12+p.r)hurt(e.dmg*1.1,e.fxk,e.dmg)}}
 function beamLen(e,ang){const ux=Math.cos(ang),uy=Math.sin(ang);let L=e.r;while(L<900&&!wallAt(e.x+ux*L,e.y+uy*L))L+=10;return L}
@@ -903,14 +1533,14 @@ function update(dt){
   if(p.dashing>0&&p.dashDmg){if(!p.dashHit)p.dashHit=new Set();}if(p.dashing>0&&p.dashDmg)for(const e of G.en.slice())if(!p.dashHit.has(e)&&e.spawn<=0&&Math.hypot(e.x-p.x,e.y-p.y)<e.r+p.r+10){p.dashHit.add(e);G.bolts.push({x1:p.x,y1:p.y,x2:e.x,y2:e.y,t:.12});hitEnemy(e,p.dmg*p.dashDmg,Math.atan2(e.y-p.y,e.x-p.x),260)}
   if(p.echoT>0){p.echoT-=dt;if(p.echoT<=0)castSkill(true)}
   if(p.aura){p.auraT=(p.auraT||0)-dt;if(p.auraT<=0){p.auraT=.5;for(const e of G.en.slice())if(e.spawn<=0&&Math.hypot(e.x-p.x,e.y-p.y)<78+e.r)hitEnemy(e,p.dmg*p.aura,Math.atan2(e.y-p.y,e.x-p.x),30)}}
-  if(has('boomerang')){p.boomT=(p.boomT??2)-dt;if(p.boomT<=0){const t=nearest(320);if(t){p.boomT=2;shoot(p.x,p.y,Math.atan2(t.y-p.y,t.x-p.x),330,8,p.dmg*.9,'p','#d9a35b',6,'boom',{life:1})}}}
-  if(has('bell')){p.bellT=(p.bellT??7)-dt;if(p.bellT<=0){p.bellT=7;(G.vfx||(G.vfx=[])).push({x:p.x,y:p.y,r:130,t:.4,m:.4,c:'#ffe29a',w:6});snd('skill');for(const e of G.en.slice())if(e.spawn<=0&&Math.hypot(e.x-p.x,e.y-p.y)<130+e.r)hitEnemy(e,p.dmg*1.2,Math.atan2(e.y-p.y,e.x-p.x),520)}}
-  if(p.life)p.lsB=Math.min(p.life*2,(p.lsB||0)+p.life*2*dt);if(p.shield>0){p.shield-=dt;if(p.shield<=0)shieldBash()}
-  if(!dis&&!(p.fxs.fear>0)&&p.atkT<=0&&attack()&&has('twin'))p.twinT=.13;
-  if(p.twinT>0){p.twinT-=dt;if(p.twinT<=0){const s=p.atkT,d0=p.dmg;p.dmg*=.5;attack();p.dmg=d0;p.atkT=s}}
+  if(has('boomerang')){p.boomT=(p.boomT??PR('boomerang','cd'))-dt;if(p.boomT<=0){const t=nearest(320);if(t){p.boomT=PR('boomerang','cd');shoot(p.x,p.y,Math.atan2(t.y-p.y,t.x-p.x),330,8,p.dmg*PR('boomerang','mult'),'p','#d9a35b',6,'boom',{life:1})}}}
+  if(has('bell')){p.bellT=(p.bellT??PR('bell','cd'))-dt;if(p.bellT<=0){p.bellT=PR('bell','cd');(G.vfx||(G.vfx=[])).push({x:p.x,y:p.y,r:130,t:.4,m:.4,c:'#ffe29a',w:6});snd('skill');for(const e of G.en.slice())if(e.spawn<=0&&Math.hypot(e.x-p.x,e.y-p.y)<130+e.r)hitEnemy(e,p.dmg*PR('bell','mult'),Math.atan2(e.y-p.y,e.x-p.x),520)}}
+  if(p.life)p.lsB=Math.min(p.life*BAL.combat.lifeBudget,(p.lsB||0)+p.life*BAL.combat.lifeBudget*dt);if(p.shield>0){p.shield-=dt;if(p.shield<=0)shieldBash()}
+  if(!dis&&!(p.fxs.fear>0)&&p.atkT<=0&&attack()&&has('twin'))p.twinT=PR('twin','delay');
+  if(p.twinT>0){p.twinT-=dt;if(p.twinT<=0){const s=p.atkT,d0=p.dmg;p.dmg*=PR('twin','mult');attack();p.dmg=d0;p.atkT=s}}
   fxParts(p);
   for(const h of G.haz)h.t-=dt;G.haz=G.haz.filter(h=>h.t>0);
-  if(has('bombbag')){p.bbT=(p.bbT??5)-dt;if(p.bbT<=0&&G.en.length){p.bbT=5;G.bombs.push({x:p.x,y:p.y,f:1,pl:1})}}
+  if(has('bombbag')){p.bbT=(p.bbT??PR('bombbag','cd'))-dt;if(p.bbT<=0&&G.en.length){p.bbT=PR('bombbag','cd');G.bombs.push({x:p.x,y:p.y,f:1,pl:1})}}
   tickTraps(dt);
   p.hazT-=dt;if(p.hazT<=0&&p.dashing<=0){const hz=G.haz.find(h=>Math.hypot(h.x-p.x,(h.y-p.y)*1.6)<h.r);if(hz){p.hazT=.5;if(!hz.k||hz.k==='fire')applyFx(p,'burn',1,5*G.d.dmg);else applyFx(p,'slow',.7)}}
   for(const rg of G.rings){rg.r+=rg.v*dt;const d=Math.hypot(p.x-rg.x,p.y-rg.y);if(!rg.hit&&Math.abs(d-rg.r)<16&&p.dashing<=0&&p.inv<=0){rg.hit=true;if(rg.stun){applyFx(p,'stun',rg.stun);if(!has('giantheart'))G.texts.push({x:p.x,y:p.y-26,t:.8,s:'Оглушён!',c:'#cfe9ff'})}if(rg.cold)applyFx(p,'cold',2);if(rg.dark)applyFx(p,'dark',1)}}
@@ -934,7 +1564,7 @@ function update(dt){
       else if(e.ai==='erratic'&&e.lv>=2&&d<140){for(let i=0;i<6;i++)shoot(e.x,e.y,i/6*6.283+Math.random(),150,5,e.dmg*.6,'e','#ffd0d0',0,null,{fx:e.fxk,life:1.2})}
       else e.spT=1}}
     if(e.blink&&!F_stun(e)){e.blT=(e.blT??2)-dt;if(e.blT<=0&&(d<95||(e.hp<e.max*.25&&!e.blUsed))){if(e.hp<e.max*.25)e.blUsed=1;e.blT=4.5;for(let q=0;q<14;q++){const aa=Math.random()*6.28,rr=170+Math.random()*60,nx=p.x+Math.cos(aa)*rr,ny=p.y+Math.sin(aa)*rr;if(!blocked(nx,ny,e.r)){burst(e.x,e.y,e.bcol||'#a06bff',10);e.x=nx;e.y=ny;burst(e.x,e.y,e.bcol||'#a06bff',10);break}}}}
-    if(e.boss&&e.phases){e.ft=(e.ft||0)+(e.binv>0?0:dt);const nx=e.phase+1,P=e.phases[nx];if(P&&e.hp<=e.max*P.at+.01){if(e.Tt){const ex=e.Tt*(1-P.at);if(e.ft<.55*ex){const k=Math.min(2,.8*ex/Math.max(1,e.ft));e.max*=k;e.hp*=k}}e.phase=nx;e.pats=P.pats;if(P.dodge)e.dodge=P.dodge;e.pi=0;e.spd*=1.12;e.st=0;e.t=2.2;e.vol=0;e.spi=0;e.bm=null;e.binv=2.2;e.fxs={};e.pul=0;e.crs=0;e.chN=0;
+    if(e.boss&&e.phases){e.ft=(e.ft||0)+(e.binv>0?0:dt);const nx=e.phase+1,P=e.phases[nx];if(P&&e.hp<=e.max*P.at+.01){if(e.Tt&&BAL.boss.adaptive){const ex=e.Tt*(1-P.at);if(e.ft<.55*ex){const k=Math.min(2,.8*ex/Math.max(1,e.ft));e.max*=k;e.hp*=k}}e.phase=nx;e.pats=P.pats;if(P.dodge)e.dodge=P.dodge;e.pi=0;e.spd*=1.12;e.st=0;e.t=2.2;e.vol=0;e.spi=0;e.bm=null;e.binv=BAL.boss.phaseInv;e.fxs={};e.pul=0;e.crs=0;e.chN=0;
       banner(`${e.n}: фаза ${nx+1}!`);snd('roar');G.shake=.5;burst(e.x,e.y,'#ff4d5e',30);G.rings.push({x:e.x,y:e.y,r:e.r,v:320,max:300,stun:.4,hit:false})}}
     if(sm>0){
     if(e.ai==='chase'){mx=dx/d;my=dy/d;
@@ -972,7 +1602,7 @@ function update(dt){
     else if(e.ai==='boss'){
       if(e.st===1){if(e.t<=0){e.st=2;e.t=.6}}
       else if(e.st===2){mx=Math.cos(e.ca)*4.5;my=Math.sin(e.ca)*4.5;if(e.t<=0){if(e.chN>0){e.chN--;e.st=1;e.t=.3;e.ca=a}else{e.st=0;e.t=.8}}}
-      else if(e.st===3){if(e.t<=0){const ang=Math.abs(((a-e.ca)%6.283+9.425)%6.283-3.1416);if(d<e.r+120&&ang<1&&hurt(e.dmg*1.5,e.fxk,e.dmg))applyFx(p,'stun',.5);
+      else if(e.st===3){if(e.t<=0){const ang=Math.abs(((a-e.ca)%6.283+9.425)%6.283-3.1416);if(d<e.r+120&&ang<1&&hurt(e.dmg*BAL.boss.pat.swing,e.fxk,e.dmg))applyFx(p,'stun',.5);
         e.st=0;e.t=.9;G.shake=.3;burst(e.x+Math.cos(e.ca)*80,e.y+Math.sin(e.ca)*80,'#cfe9ff',18)}}
       else if(e.bm){bossBeams(e,dt)}
       else{mx=dx/d*.7;my=dy/d*.7;if(e.t<=0)bossAct(e,a,d)}
@@ -989,8 +1619,8 @@ function update(dt){
     const hit=moveC(e,(mx*e.spd*sm+e.kx)*dt,(my*e.spd*sm+e.ky)*dt);
     if(hit&&e.st===2&&(e.ai==='charge'||e.ai==='boss')){e.st=0;e.t=1;G.shake=.2;burst(e.x,e.y,'#999',6)}
     e.kx*=Math.pow(.002,dt);e.ky*=Math.pow(.002,dt);
-    if(sm>0&&d<e.r+p.r-2){const hh=hurt(e.dmg,e.fxk,e.dmg);if(hh){if(p.thornU)hitEnemy(e,p.dmg*p.thornU,a+3.14,150);if(has('icearmor'))applyFx(e,'cold',2)}if(hh&&e.st===2&&e.ai==='charge'&&e.lv>=1)applyFx(p,'stun',.45);if(has('thorns')&&e.thornT<=0){e.thornT=.5;hitEnemy(e,p.dmg*2,a+3.14,200)}}
-    if(has('orbit')&&e.orbT<=0&&e.hp>0){for(let i=0;i<2;i++){const oa=G.time*4+i*3.14,ox=p.x+Math.cos(oa)*48,oy=p.y+Math.sin(oa)*48;if(Math.hypot(e.x-ox,e.y-oy)<e.r+10){e.orbT=.35;hitEnemy(e,p.dmg*.6,oa+1.57,100);break}}}}
+    if(sm>0&&d<e.r+p.r-2){const hh=hurt(e.dmg,e.fxk,e.dmg);if(hh){if(p.thornU)hitEnemy(e,p.dmg*p.thornU,a+3.14,150);if(has('icearmor'))applyFx(e,'cold',PR('icearmor','stacks'))}if(hh&&e.st===2&&e.ai==='charge'&&e.lv>=1)applyFx(p,'stun',.45);if(has('thorns')&&e.thornT<=0){e.thornT=PR('thorns','icd');hitEnemy(e,p.dmg*PR('thorns','mult'),a+3.14,200)}}
+    if(has('orbit')&&e.orbT<=0&&e.hp>0){for(let i=0;i<2;i++){const oa=G.time*4+i*3.14,ox=p.x+Math.cos(oa)*48,oy=p.y+Math.sin(oa)*48;if(Math.hypot(e.x-ox,e.y-oy)<e.r+10){e.orbT=PR('orbit','icd');hitEnemy(e,p.dmg*PR('orbit','mult'),oa+1.57,100);break}}}}
   for(let i=0;i<G.en.length;i++)for(let j=i+1;j<G.en.length;j++){const a=G.en[i],b=G.en[j],dx=b.x-a.x,dy=b.y-a.y,d=Math.hypot(dx,dy),m=a.r+b.r;
     if(d>0&&d<m){const o=(m-d)/2,ux=dx/d,uy=dy/d;if(!a.boss)moveC(a,-ux*o,-uy*o);if(!b.boss)moveC(b,ux*o,uy*o)}}
   if(G.en.some(e=>(e.boss||e.elite)&&e.spawn<=0&&!(e.binv>0)))G.btm=(G.btm||0)+dt;
@@ -1004,7 +1634,7 @@ function update(dt){
       if(dd<e.r+b.r){b.hit.add(e);hitEnemy(e,b.dmg,Math.atan2(b.vy,b.vx),140,b.el);if(b.psn)applyFx(e,'poison',b.psn,p.dmg*.3*(p.psnM||1));if(b.el==='bolt')chain(e,b.dmg);if(b.pierce--<=0){dead=true;break}}}}
     if(!dead&&b.from==='e'){const dd=Math.hypot(p.x-b.x,p.y-b.y);
       if(p.shield>0&&dd<p.r+16+b.r){dead=true;burst(b.x,b.y,'#ffd36b',5)}
-      else if(dd<p.r+b.r-3&&has('mirror')&&!(p.inv>0)&&Math.random()<.25){b.vx*=-1;b.vy*=-1;b.from='p';b.hit=new Set();b.dmg=p.dmg;b.life=1.5;b.pierce=0;burst(b.x,b.y,'#dff4ff',6);continue}
+      else if(dd<p.r+b.r-3&&has('mirror')&&!(p.inv>0)&&Math.random()<PR('mirror','chance')){b.vx*=-1;b.vy*=-1;b.from='p';b.hit=new Set();b.dmg=p.dmg;b.life=1.5;b.pierce=0;burst(b.x,b.y,'#dff4ff',6);continue}
       else if(dd<p.r+b.r-3&&!(b.trap&&has('trapmaster'))){if(hurt(b.dmg,b.fx,b.dmg)){if(b.stun)applyFx(p,'stun',b.stun);if(b.fx2)applyFx(p,b.fx,b.fx2-1,b.dmg*.2)}dead=true}}
     if(dead){const i=G.bul.indexOf(b);if(i>=0)G.bul.splice(i,1);if(b.bh){G.shake=.3;for(let q=0;q<16;q++)shoot(b.x,b.y,q/16*6.283,150,6,b.dmg*.6,'e','#8a2aff',0,null,{fx:'dark'})}burst(b.x-b.vx*dt,b.y-b.vy*dt,b.col,3);if(b.puddle)G.haz.push({x:b.x-b.vx*dt*2,y:b.y-b.vy*dt*2,r:30,t:4});if(b.web)G.haz.push({x:b.x-b.vx*dt*2,y:b.y-b.vy*dt*2,r:30,t:4,k:'web'})}}
   // предметы
@@ -1012,9 +1642,9 @@ function update(dt){
     it.t+=dt;const d=Math.hypot(it.x-p.x,it.y-p.y);
     if(it.vac&&it.t>.2){const s=Math.min(1,dt*7);it.x+=(p.x-it.x)*s;it.y+=(p.y-it.y)*s}else if(it.t>.35&&d<(has('magnet')?280:110)){const s=Math.min(1,dt*9);it.x+=(p.x-it.x)*s;it.y+=(p.y-it.y)*s}
     if((it.t>.35||it.vac)&&d<p.r+10){G.items.splice(G.items.indexOf(it),1);
-      if(it.k==='cookie'){snd('coin');G.cookies+=[1,2,2,3][G.dif.lv];if(has('meat'))p.hp=Math.min(p.max,p.hp+1)}
-      if(it.k==='xp'){G.xp+=it.v;snd('xp');while(G.xp>=xpNeed()){G.xp-=xpNeed();G.lvl++;snd('lvl');if(has('tome')&&G.lvl%4===0)G.picks.push({t:'Древний том',s:'Дополнительное улучшение'});G.picks.push({t:`Уровень ${G.lvl}!`,s:'Выбери улучшение'});haptic('heavy')}}
-      if(it.k==='heart'){heal(15);snd('heal')}}}
+      if(it.k==='cookie'){snd('coin');G.cookies+=BAL.diffs[G.dif.lv].coin;if(has('meat'))p.hp=Math.min(p.max,p.hp+PR('meat','heal'))}
+      if(it.k==='xp'){G.xp+=it.v;snd('xp');while(G.xp>=xpNeed()){G.xp-=xpNeed();G.lvl++;snd('lvl');if(has('tome')&&G.lvl%PR('tome','every')===0)G.picks.push({t:'Древний том',s:'Дополнительное улучшение'});G.picks.push({t:`Уровень ${G.lvl}!`,s:'Выбери улучшение'});haptic('heavy')}}
+      if(it.k==='heart'){heal(BAL.loot.heartHeal);snd('heal')}}}
   for(const pd of R.ped){const pdd=Math.hypot(pd.x-p.x,pd.y-p.y);if(pd.decl&&pdd>48)pd.decl=0;if(pd.done||pd.decl||pdd>=24)continue;
     if(pd.altar){p.hp=p.max;p.fxs={};pd.done=1;banner('💖 Здоровье восстановлено');burst(pd.x,pd.y,'#ff7b88',24);haptic('heavy')}
     else{openItem(pd);break}}
@@ -1420,7 +2050,7 @@ function hub(){
   if(tab==='go'){
     const dg=DIFFS.map((d,i)=>{const lock=i>S.unlocked,b=S.best[i];
       return `<button class="dg ${S.dg===i?'on':''} ${lock?'lock':''}" ${lock?'':`onclick="S.dg=${i};save();hub()"`}><span class="e">${lock?'🔒':d.e}</span><span class="g"><b>${d.n}</b><span class="diff" style="background:${d.dc}">×${d.rew} награда</span><br>
-        <small>${d.floors} этажа · монстры: здоровье ×${d.hp}, урон ×${d.dmg}<br>${d.d}${b?` · ${b==='win'?'✅ пройдено':'рекорд: этаж '+b}`:''}${lock?' · пройди предыдущую':''}<br><span style="color:${lvlInfo(S.cl[S.cls].xp).l>=[1,5,7,9][i]?'#7be08f':'#ff8080'}">Рекомендуется: герой ур. ${[1,5,7,9][i]}+${i?' и вещи тира '+(i-1)+'+':''}</span></small></span></button>`}).join('');
+        <small>${d.floors} этажа · монстры: здоровье ×${d.hp}, урон ×${d.dmg}<br>${d.d}${b?` · ${b==='win'?'✅ пройдено':'рекорд: этаж '+b}`:''}${lock?' · пройди предыдущую':''}<br><span style="color:${lvlInfo(S.cl[S.cls].xp).l>=BAL.hero.recLv[i]?'#7be08f':'#ff8080'}">Рекомендуется: герой ур. ${BAL.hero.recLv[i]}+${i?' и вещи тира '+(i-1)+'+':''}</span></small></span></button>`}).join('');
     body=`<h2>Герой</h2>${clsRow}<div class="clsdesc"><b>${C.e} ${C.n}</b><small>${C.d}</small><small>${C.ske} ${C.sk}: ${C.skd}</small></div>
       <h2>Сложность</h2><div class="sub" style="margin:-4px 0 8px;text-align:left">Миры и монстры на каждом этаже выпадают случайно</div>${dg}<button class="btn big" onclick="start()">⚔️ В подземелье</button>
       <div class="center" style="margin-top:10px"><button class="btn gray" style="padding:8px 14px" onclick="intro()">📜 История</button></div>
@@ -1482,7 +2112,8 @@ function sellItem(u){const i=S.inv.findIndex(x=>x.u===u);if(i<0)return;const it=
 function buyTal(k){snd('ui');const t=S.cl[S.cls].tal,l=t[k]||0,c=talCost(k,l);if(S.cookies<c||l>=TALMAX)return;S.cookies-=c;t[k]=l+1;save();haptic('medium');hub()}
 function openChest(i){const c=CHESTS[i];if(S.cookies<c.price)return;
   const free=Object.keys(CLASSES).filter(k=>invOf(k).length<BAG);if(!free.length){toast('Все сумки полны: продай что-нибудь');return}
-  snd('chest');S.cookies-=c.price;const cls=pick(Object.keys(CLASSES)),it=rollItem(S.unlocked,c.w,null,cls);let soldMsg='';
+  snd('chest');S.cookies-=c.price;const cls=pick(Object.keys(CLASSES));S.pity=S.pity||{};const pr=BF.rollChest(i,S.pity[c.k]||0,Math.random,0);S.pity[c.k]=pr.fails;
+  let slot=pick(SL).k;if(invOf(cls).filter(x=>x.s===slot&&x.r>=pr.r).length>=BAL.loot.dupReroll)slot=pick(SL).k;const it=rollItem(S.unlocked,c.w,slot,cls,pr.r);let soldMsg='';
   if(invOf(cls).length>=BAG){S.cookies+=RAR[it.r].sell;soldMsg=`<div class="sub" style="color:#ff8080">Сумка героя «${CLASSES[cls].n}» полна, вещь продана за 🍪 ${RAR[it.r].sell}</div>`}else S.inv.push(it);save();haptic('heavy');
   modal(`<div class="chestopen"><div class="chestart big" style="--c1:${c.col[0]};--c2:${c.col[1]};--c3:${c.col[2]}"><div class="lid"></div><div class="box"></div><div class="lock"></div></div>
     <div class="reveal" style="--rc:${RAR[it.r].c}"><div class="ibig" style="--rc:${RAR[it.r].c}"><span>${itE(it)}</span></div><div class="rar" style="color:${RAR[it.r].c}">${RAR[it.r].n}</div><h1 style="font-size:20px">${esc(it.n)}</h1><div class="slist">${statLines(it)}</div>
@@ -1692,10 +2323,10 @@ function itemTake(){if(!G||G.state!=='item')return;snd('get');const pd=G.itemPd,
 function itemLeave(){if(!G||G.state!=='item')return;G.itemPd.decl=1;G.state='play';playing(true)}
 function openPick(){
   const pk=G.picks.shift();G.state='pick';joy.id=null;input.x=input.y=0;playing(false);haptic('heavy');
-  const p=G.p,cnt=G.upc||(G.upc={}),okU=u=>!(u.max&&(cnt[u.id]||0)>=u.max)&&!(G.lastOpts||[]).includes(u.id),nOpt=3+(has('dice')?1:0);
-  const pc=shuffle(CLASS_UP[p.cls].filter(okU)),pg=shuffle(UPGRADES.filter(okU)),nc=Math.min(pc.length,Math.random()<.45?1:2);
-  const opts=shuffle(pc.slice(0,nc).concat(pg.slice(0,nOpt-nc)));if(!opts.length){heal(p.max*.3);G.cookies+=30;toast('Все улучшения на максимуме: +30% здоровья и 🪙 30');G.state='play';playing(true);return}G.lastOpts=opts.map(u=>u.id);window.CUROPTS=G.lastOpts;
-  G.optR={};const UW=UPW.map((w,i)=>w*(1+(p.luck||0)*i));for(const u of opts)G.optR[u.id]=u.fixed??wpick(UW);
+  const p=G.p,cnt=G.upc||(G.upc={}),okU=u=>!(u.max&&(cnt[u.id]||0)>=u.max)&&!(G.lastOpts||[]).includes(u.id),nOpt=BAL.picks.options+(has('dice')?PR('dice','opts'):0);
+  const pc=shuffle(CLASS_UP[p.cls].filter(okU)),pg=shuffle(UPGRADES.filter(okU)),nc=Math.min(pc.length,Math.random()<BAL.picks.classShare?1:2);
+  const opts=shuffle(pc.slice(0,nc).concat(pg.slice(0,nOpt-nc)));if(!opts.length){const EC=BAL.economy;heal(p.max*EC.allMaxedHeal);G.cookies+=EC.allMaxedCoins;toast(`Все улучшения на максимуме: +${PC(EC.allMaxedHeal)}% здоровья и 🪙 ${EC.allMaxedCoins}`);G.state='play';playing(true);return}G.lastOpts=opts.map(u=>u.id);window.CUROPTS=G.lastOpts;
+  G.optR={};const UW=BF.upWeights(p.luck||0);for(const u of opts)G.optR[u.id]=u.fixed??wpick(UW);
   show(`<div class="wrap center" style="padding-top:calc(var(--st) + 10vh)"><h1>${esc(pk.t)}</h1><div class="sub">${esc(pk.s)}</div>
     <div class="picks">${opts.map(u=>{const r=G.optR[u.id],R0=UR[r],l=cnt[u.id]||0;return `<button class="pk" style="border-color:${R0.c};box-shadow:0 0 16px ${R0.c}33" onclick="takeUp('${u.id}')"><span class="e">${u.e}</span><span style="flex:1"><b>${u.n}</b>${l?`<i class="lvtag">ур. ${l} → ${l+1}${u.max?` из ${u.max}`:''}</i>`:''}${CLASS_UP[p.cls].includes(u)?`<i class="ctag">${CLASSES[p.cls].e} ${CLASSES[p.cls].n}</i>`:''}<small>${u.d(R0.m)}</small><em class="urar" style="color:${R0.c}">${R0.n}</em></span></button>`}).join('')}</div></div>`,'dim')}
 function takeUp(id){if(!G||G.state!=='pick')return;const r=(G.optR&&G.optR[id])||0;ALL_UP().find(u=>u.id===id).f(G.p,UR[r].m);G.upc[id]=(G.upc[id]||0)+1;G.state='play';playing(true)}
@@ -1710,8 +2341,8 @@ function pauseMenu(re){if(!G||(G.state!=='play'&&!re))return;G.state='pause';joy
 function endRun(win,gaveUp){
   if(!G||G.state==='end')return;
   G.state='end';joy.id=null;input.x=input.y=0;const d=G.d,i=S.dg;snd(win?'win':'lose');musPlay(null);
-  const cv=c=>c<=1500?c:1500+(c-1500)*.4;const ck=Math.round(win?cv(G.cookies)*.25+20*d.rew:cv(G.cookies)*.1);
-  const xp=Math.round(G.kills*2*d.rew+(G.floor-(win?0:1))*30*d.rew+(win?120*d.rew:0));
+  const ck=BF.coinConvert(G.cookies,win,d.rew);
+  const xp=BF.runHeroXp(G.kills,G.floor,win,d.rew);
   const CL=S.cl[S.cls],before=lvlInfo(CL.xp).l;S.cookies+=ck;S.xp+=xp;CL.xp+=xp;S.runs++;
   let sold=0;for(const it of G.loot){if(invOf(it.c||S.cls).length>=BAG){sold+=RAR[it.r].sell;continue}S.inv.push(it)}S.cookies+=sold;
   const newly=win&&i<DIFFS.length-1&&S.unlocked===i;
@@ -1721,7 +2352,7 @@ function endRun(win,gaveUp){
   setTimeout(()=>{playing(false);show(`<div class="wrap center" style="padding-top:calc(var(--st) + 10vh)"><div style="font-size:70px">${win?'🏆':'💀'}</div>
     <h1>${win?'Подземелье пройдено!':gaveUp?'Ты сбежал':'Ты пал'}</h1><div class="sub">${esc(G.dif.n)} · ${esc(d.bn)} · этаж ${G.floor} из ${d.floors}</div>
     <div class="stats"><span>⚔️ ${G.kills} врагов</span><span>🪙 ${G.cookies} → 🍪 +${ck}</span><span>✨ +${xp} опыта</span></div>
-    <div class="sub">${win?'Монеты забега обменены на котлетки (4 к 1, плюс награда за победу)':'При гибели монеты меняются на котлетки 10 к 1'}</div>
+    <div class="sub">${win?`Монеты забега обменены на котлетки (${Math.round(1/BAL.economy.convert.win)} к 1, плюс награда за победу)`:`При гибели монеты меняются на котлетки ${Math.round(1/BAL.economy.convert.loss)} к 1`}</div>
     ${G.loot.length?`<h2>Добыча</h2><div class="lootrow">${G.loot.map(itemTile).join('')}</div>`:''}
     ${up?`<div style="color:var(--gold);font-weight:800;margin-top:10px">${CLASSES[S.cls].n}: уровень ${lvlInfo(CL.xp).l}!</div>`:''}
     ${newly?`<div style="color:var(--green);font-weight:800;margin-top:10px">Открыта сложность: ${DIFFS[i+1].n}</div>`:''}
